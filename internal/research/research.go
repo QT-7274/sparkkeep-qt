@@ -161,6 +161,21 @@ var reportLabelsMap = map[string]ReportLabels{
 		SearchQuery:            "Suchanfrage",
 		SourcesCitations:       "Quellen & Zitate",
 	},
+	"zh": {
+		Research:               "研究",
+		ExecutiveVerdict:       "最终结论",
+		Recommendation:         "建议",
+		Confidence:             "置信度",
+		ForWhom:                "适用对象",
+		KeyRisks:               "主要风险",
+		RecommendedNextActions: "建议的下一步行动",
+		ClaimVerification:      "主张验证",
+		CompetitiveLandscape:   "竞争格局与替代方案",
+		HowItDiffers:           "差异之处",
+		QuestionsFindings:      "问题与发现",
+		SearchQuery:            "搜索查询",
+		SourcesCitations:       "来源与引用",
+	},
 }
 
 func GetReportLabels(localeOrLang string) ReportLabels {

@@ -1,6 +1,6 @@
 import { en } from './en';
 
-export type Locale = 'en' | 'ro' | 'es' | 'pt-BR' | 'fr' | 'de';
+export type Locale = 'en' | 'ro' | 'es' | 'pt-BR' | 'fr' | 'de' | 'zh';
 
 export interface LocaleOption {
   code: Locale;

@@ -8,7 +8,7 @@ import (
 )
 
 func TestSeedDemoData_AllLocales(t *testing.T) {
-	locales := []string{"en", "ro", "es", "pt-BR", "fr", "de"}
+	locales := []string{"en", "ro", "es", "pt-BR", "fr", "de", "zh"}
 
 	expectedTitles := map[string]string{
 		"en":    "Architecture of SQLite WAL Mode for Single-Binary Systems",
@@ -17,6 +17,7 @@ func TestSeedDemoData_AllLocales(t *testing.T) {
 		"pt-BR": "Arquitetura do modo SQLite WAL para sistemas de binário único",
 		"fr":    "Architecture du mode SQLite WAL pour systèmes à binaire unique",
 		"de":    "Architektur des SQLite-WAL-Modus für Einzel-Binärsysteme",
+		"zh":    "单二进制系统的 SQLite WAL 模式架构",
 	}
 
 	for _, loc := range locales {

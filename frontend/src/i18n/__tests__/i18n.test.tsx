@@ -74,7 +74,7 @@ describe('LocaleProvider', () => {
   it('exposes the supported locales', () => {
     const { result } = renderHook(() => useLocale(), { wrapper });
     expect(result.current.locales).toBe(locales);
-    expect(locales.map((option) => option.code)).toEqual(['en', 'ro', 'es', 'pt-BR', 'fr', 'de']);
+    expect(locales.map((option) => option.code)).toEqual(['en', 'ro', 'es', 'pt-BR', 'fr', 'de', 'zh']);
     expect(locales.map((option) => option.label)).toEqual([
       'English',
       'Română',
@@ -82,6 +82,7 @@ describe('LocaleProvider', () => {
       'Português (Brasil)',
       'Français',
       'Deutsch',
+      '简体中文',
     ]);
   });
 
@@ -149,7 +150,7 @@ describe('LocaleProvider', () => {
   });
 
   it('falls back to English for an unknown browser language', () => {
-    Object.defineProperty(navigator, 'language', { value: 'zh-CN', configurable: true });
+    Object.defineProperty(navigator, 'language', { value: 'ja-JP', configurable: true });
     const { result } = renderHook(() => useLocale(), { wrapper });
     expect(result.current.locale).toBe('en');
   });
@@ -170,6 +171,17 @@ describe('LocaleProvider', () => {
     Object.defineProperty(navigator, 'language', { value: 'pt-br', configurable: true });
     const { result } = renderHook(() => useLocale(), { wrapper });
     expect(result.current.locale).toBe('pt-BR');
+  });
+
+  it('maps zh-CN and zh-Hans to Simplified Chinese', () => {
+    Object.defineProperty(navigator, 'language', { value: 'zh-CN', configurable: true });
+    const { result: mainland } = renderHook(() => useLocale(), { wrapper });
+    expect(mainland.current.locale).toBe('zh');
+    expect(mainland.current.t('settings.appearance.language')).toBe('界面语言');
+
+    Object.defineProperty(navigator, 'language', { value: 'zh-Hans', configurable: true });
+    const { result: hans } = renderHook(() => useLocale(), { wrapper });
+    expect(hans.current.locale).toBe('zh');
   });
 
   it('maps de-AT and fr-CA to their base locales', () => {

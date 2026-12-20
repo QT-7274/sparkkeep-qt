@@ -80,6 +80,7 @@ const LOCALE_TO_LANGUAGE_NAME: Record<string, string> = {
   'pt-BR': 'Portuguese',
   fr: 'French',
   de: 'German',
+  zh: 'Chinese',
 };
 
 export function SettingsModal({ onClose, showToast, initialTab }: SettingsModalProps) {

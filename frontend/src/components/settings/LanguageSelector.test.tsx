@@ -13,7 +13,7 @@ describe('LanguageSelector', () => {
     document.documentElement.removeAttribute('lang');
   });
 
-  it('renders the six supported locales with native labels', () => {
+  it('renders the supported locales with native labels', () => {
     render(
       <LocaleProvider locale="en">
         <LanguageSelector />
@@ -30,6 +30,7 @@ describe('LanguageSelector', () => {
       'Português (Brasil)',
       'Français',
       'Deutsch',
+      '简体中文',
     ]);
   });
 

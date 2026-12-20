@@ -2,8 +2,8 @@ package i18n
 
 import "strings"
 
-// SupportedLocales lists the six standard workspace interface locales.
-var SupportedLocales = []string{"en", "ro", "es", "pt-BR", "fr", "de"}
+// SupportedLocales lists the standard workspace interface locales.
+var SupportedLocales = []string{"en", "ro", "es", "pt-BR", "fr", "de", "zh"}
 
 // Headings defines Markdown section headings across exports and sinks.
 type Headings struct {
@@ -100,7 +100,7 @@ type Messages struct {
 	StatusInProgress         string
 }
 
-// Normalize sanitizes and returns one of the supported 6 locales, defaulting to "en".
+// Normalize sanitizes and returns one of the supported locales, defaulting to "en".
 func Normalize(loc string) string {
 	s := strings.ToLower(strings.TrimSpace(loc))
 	switch {
@@ -114,6 +114,8 @@ func Normalize(loc string) string {
 		return "fr"
 	case s == "de" || strings.HasPrefix(s, "de-"):
 		return "de"
+	case s == "zh" || strings.HasPrefix(s, "zh-") || strings.HasPrefix(s, "zh_"):
+		return "zh"
 	default:
 		return "en"
 	}
@@ -185,6 +187,17 @@ var headingsCatalog = map[string]Headings{
 		ResearchDossier:  "Recherche-Dossier",
 		Playbook:         "Playbook",
 		Completed:        "Abgeschlossen",
+	},
+	"zh": {
+		ExecutiveSummary: "执行摘要",
+		Summary:          "摘要",
+		ValueProposition: "价值主张",
+		ProposedActions:  "建议行动",
+		SourceNotes:      "来源备注",
+		References:       "参考资料",
+		ResearchDossier:  "研究报告",
+		Playbook:         "研究手册",
+		Completed:        "已完成",
 	},
 }
 
@@ -278,6 +291,21 @@ var buttonsCatalog = map[string]Buttons{
 		Short:        "Kurz",
 		Medium:       "Mittel",
 		Long:         "Lang",
+	},
+	"zh": {
+		Research:     "研究",
+		DeepResearch: "🔬 深度研究",
+		Do:           "去做",
+		Keep:         "保留",
+		Shelve:       "搁置",
+		Dismiss:      "忽略",
+		Discard:      "✕ 丢弃",
+		Playbook:     "研究手册",
+		Retry:        "重试",
+		Back:         "« 返回",
+		Short:        "短期",
+		Medium:       "中期",
+		Long:         "长期",
 	},
 }
 
@@ -713,6 +741,78 @@ var messagesCatalog = map[string]Messages{
 		StatusDone:               "• ✅ Erledigt: %d",
 		StatusShelved:            "• 📦 Zurückgestellt: %d",
 		StatusInProgress:         "• ⚡ In Bearbeitung: %d",
+	},
+	"zh": {
+		AnalysisFailed:         "分析失败",
+		ResearchComplete:       "研究完成",
+		ResearchCompleteHeader: "🔬 *研究完成*",
+		ResearchFailed:         "研究失败",
+		ResearchFailedHeader:   "❌ *研究失败*",
+		ResearchFailedStep:     "*失败的步骤：* %s",
+		ResearchUpdate:         "研究更新",
+		Researching:            "⏳ 研究中...",
+		ResearchAlreadyRunning: "研究已在运行中",
+		CardSaved:              "卡片已保存！",
+		FailedToCreateCard:     "创建卡片失败",
+		FailedToLoadPlaybooks:  "加载研究手册失败",
+		CommittedTo:            "已采纳到%s",
+		NoActionableContent:    "未找到可执行的内容。",
+		WorthResearching:       "值得研究",
+		Horizon:                "时间范围",
+		Tags:                   "标签",
+		Verdict:                "结论",
+		Confidence:             "置信度",
+		ConfidenceSuffix:       "（%s置信度）",
+		NextActions:            "下一步行动",
+		KeyClaims:              "关键主张：",
+		RecentSparks:           "*最近的灵感：*",
+		TopSparks:              "*热门灵感：*",
+		OpenDashboard:          "打开仪表盘：%s",
+		ActionsReplyWith:       "操作（回复以下内容）：",
+		TriggerDeepResearch:    "启动深度研究",
+		SetShortTerm:           "设为短期（现在）",
+		SetMediumTerm:          "设为中期（接下来）",
+		SetLongTerm:            "设为长期（以后）",
+		DiscardCard:            "丢弃卡片",
+		ReadFullReport:         "阅读完整报告：%s",
+		ResearchInterrupted:    "⚠️ 研究被中断：%s",
+		StartedResearch:        "已为卡片 %d 启动深度研究",
+		MovedShortTerm:         "卡片 %d 已移至短期（进行中）",
+		MovedMediumTerm:        "卡片 %d 已移至中期（待办）",
+		MovedLongTerm:          "卡片 %d 已移至长期",
+		MovedInbox:             "卡片 %d 已移至收件箱",
+		CardShelved:            "卡片 %d 已搁置",
+		HelpText: "👋 *Sparkkeep* — 把任何内容发给我，它都会变成一张卡片。\n" +
+			"*可以分享什么：*\n" +
+			"• 链接 → 自动抓取并分析\n" +
+			"• 照片、视频或文件 → 根据媒体内容进行分析\n" +
+			"• 语音消息 → 先转录，再分析\n" +
+			"• 纯文本 → 作为笔记保存\n" +
+			"*你可以做什么：*\n" +
+			"• 在卡片上点击 进行中 / 已完成 / 搁置\n" +
+			"• 回复卡片并附上文字或 #标签，直接更新该卡片\n" +
+			"• /digest — 最近 7 天：按状态统计数量，以及你最近的 5 条灵感\n" +
+			"• /morning — 即时生成晨间研究摘要\n" +
+			"• /inbox — 查看收件箱中的卡片",
+		InboxHeader:  "📥 *收件箱卡片（%d）：*",
+		NoInboxCards: "收件箱已清空！没有未处理的卡片。",
+
+		MorningDigestTitle:  "☀️ <b>晨间研究摘要</b>",
+		NoResearchOvernight: "夜间没有完成的研究报告。",
+		ReportsReady:        "%d 份报告已就绪：\n\n",
+		NoReportsReady:      "0 份已完成的报告就绪。\n",
+		MorningFailures:     "⚠️ <b>失败（%d）：</b>\n",
+		UnknownError:        "未知错误",
+
+		WeeklyDigestTitle:        "📊 *Sparkkeep 每周摘要*",
+		IntelligenceDigestTitle:  "📊 *Sparkkeep 情报摘要*",
+		WeeklyDigestSummary:      "最近 %d 天：采集了 %d 张卡片",
+		IntelligenceDigestWindow: "时间范围：最近 %d 天 • 共 %d 条灵感",
+		StatusInbox:              "• 📥 收件箱：%d",
+		StatusDoing:              "• ⚡ 进行中：%d",
+		StatusDone:               "• ✅ 已完成：%d",
+		StatusShelved:            "• 📦 已搁置：%d",
+		StatusInProgress:         "• ⚡ 进行中：%d",
 	},
 }
 

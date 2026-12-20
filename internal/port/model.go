@@ -143,7 +143,7 @@ func ResolveCardType(raw string) string {
 	return strings.ToLower(strings.TrimSpace(raw))
 }
 
-var SupportedLocales = []string{"en", "ro", "es", "pt-BR", "fr", "de"}
+var SupportedLocales = []string{"en", "ro", "es", "pt-BR", "fr", "de", "zh"}
 
 func IsValidInterfaceLocale(loc string) bool {
 	for _, s := range SupportedLocales {
@@ -166,6 +166,8 @@ func LocaleToLanguageName(loc string) string {
 		return "French"
 	case "de":
 		return "German"
+	case "zh":
+		return "Chinese"
 	default:
 		return "English"
 	}
@@ -192,6 +194,8 @@ func ResolveLocale(langOrLoc string) string {
 		return "fr"
 	case strings.HasPrefix(s, "de") || strings.Contains(s, "german") || strings.Contains(s, "deutsch"):
 		return "de"
+	case strings.HasPrefix(s, "zh") || strings.Contains(s, "chinese") || strings.Contains(s, "中文") || strings.Contains(s, "汉语"):
+		return "zh"
 	default:
 		return "en"
 	}

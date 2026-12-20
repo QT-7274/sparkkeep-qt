@@ -1,19 +1,21 @@
 # Localization
 
-The UI offers six interface languages: **English** (default), **Romanian**,
-**Spanish**, **Portuguese (Brasil)**, **French**, and **German**. All six have
+The UI offers seven interface languages: **English** (default), **Romanian**,
+**Spanish**, **Portuguese (Brasil)**, **French**, **German**, and **Simplified
+Chinese** (简体中文, `zh`). All seven have
 complete catalogs, each with the plural forms its language needs. Users switch
 language in **Settings → Appearance**; the choice persists in `localStorage`
 under `sparkkeep_locale`. `<html lang>` follows the active locale.
 
 On first run the browser language picks the locale: an exact match first (so
 `pt-BR` resolves to Portuguese (Brasil)), then the base language (`es-419` → `es`,
-`de-AT` → `de`, `fr-CA` → `fr`, `pt` → `pt-BR`), else English. A browser
+`de-AT` → `de`, `fr-CA` → `fr`, `pt` → `pt-BR`,
+`zh-CN` / `zh-Hans` → `zh`), else English. A browser
 language with no registered catalog renders English through the resolver fallback.
 
 The frontend uses a small typed catalog module in
 [`frontend/src/i18n/`](../frontend/src/i18n/): `en.ts` is the source of truth and
-`ro.ts`, `es.ts`, `pt-BR.ts`, `fr.ts`, and `de.ts` hold the translations.
+`ro.ts`, `es.ts`, `pt-BR.ts`, `fr.ts`, `de.ts`, and `zh.ts` hold the translations.
 `index.tsx` exposes `LocaleProvider`, `useLocale()` (`t`, `tp`, `formatNumber`,
 `formatDate`), and the formatting helpers.
 

@@ -111,7 +111,7 @@ make build
 - **Knowledge sinks** — idempotent one-way export to Obsidian, Notion, and Joplin, plus an authenticated RSS outbox and client intents for Logseq, Things 3, Todoist, and GitHub.
 - **Privacy-first BYOK** — Ollama, LM Studio, vLLM, OpenAI, DeepSeek, or any OpenAI-compatible endpoint, with per-role model routing. Point it at local models and nothing leaves your hardware.
 - **Operations ready** — `/livez`, `/readyz`, zero-dependency `/metrics`, and a `backup` / `restore` CLI that snapshots safely while the daemon runs.
-- **Six UI languages** — English, Romanian, Spanish, Portuguese (Brasil), French, German.
+- **Seven UI languages** — English, Romanian, Spanish, Portuguese (Brasil), French, German, Simplified Chinese (简体中文).
 
 ## Stack
 

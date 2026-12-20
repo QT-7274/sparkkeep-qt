@@ -9,6 +9,7 @@ import { es } from './es';
 import { fr } from './fr';
 import { ptBR } from './pt-BR';
 import { ro } from './ro';
+import { zh } from './zh';
 import { translate, translatePlural } from './translate';
 import type {
   Catalog,
@@ -47,6 +48,7 @@ export const locales: LocaleOption[] = [
   { code: 'pt-BR', label: 'Português (Brasil)' },
   { code: 'fr', label: 'Français' },
   { code: 'de', label: 'Deutsch' },
+  { code: 'zh', label: '简体中文' },
 ];
 
 /**
@@ -60,6 +62,7 @@ export const catalogs: Readonly<Partial<Record<Locale, Catalog>>> = {
   'pt-BR': ptBR,
   fr,
   de,
+  zh,
 };
 
 /**
