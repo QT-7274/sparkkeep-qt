@@ -1,0 +1,17 @@
+# 环境变量与密钥文件（绝不要提交）
+.env
+.env.*
+!.env.example
+*.secret
+*.secrets
+secrets/
+sparkkeep-makers-secrets/
+
+# 依赖与构建产物
+node_modules/
+dist/
+.edgeone/
+
+# 系统文件
+.DS_Store
+Thumbs.db
