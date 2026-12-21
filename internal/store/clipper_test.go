@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 
 	"sparkkeep/internal/port"
@@ -118,5 +120,43 @@ func TestListCardsSearchesCaptureTextIncludingChinese(t *testing.T) {
 	}
 	if len(notFound) != 0 {
 		t.Fatalf("ListCards missing = %d cards, want 0", len(notFound))
+	}
+}
+
+func TestBackfillNormalizedURLForLegacyRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	s, err := New(path)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx := context.Background()
+	c, err := s.CreateCapture(ctx, port.Capture{
+		Kind:      "link",
+		SourceURL: "https://X.com/p/?utm_source=newsletter#frag",
+		Title:     "Legacy",
+	})
+	if err != nil {
+		t.Fatalf("CreateCapture: %v", err)
+	}
+	// Simulate a row written before v23 (normalized_url left empty).
+	if _, err := s.db.Exec("UPDATE captures SET normalized_url = '' WHERE id = ?", c.ID); err != nil {
+		t.Fatalf("clear normalized_url: %v", err)
+	}
+	s.Close()
+
+	s2, err := New(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer s2.Close()
+	got, err := s2.GetCaptureByNormalizedURL(ctx, "https://x.com/p")
+	if err != nil {
+		t.Fatalf("GetCaptureByNormalizedURL clean URL: %v", err)
+	}
+	if got.ID != c.ID {
+		t.Fatalf("got id %d, want %d", got.ID, c.ID)
+	}
+	if got.NormalizedURL != "https://x.com/p" {
+		t.Fatalf("backfilled normalized_url = %q, want %q", got.NormalizedURL, "https://x.com/p")
 	}
 }

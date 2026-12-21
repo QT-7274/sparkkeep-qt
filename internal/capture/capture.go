@@ -60,17 +60,17 @@ type Share struct {
 }
 
 type Fetched struct {
-	Kind        string
-	URL         string
-	Title       string
-	Description string
-	Text        string
-	Caption     string
-	Transcript  string
-	ImageDigest string
+	Kind             string
+	URL              string
+	Title            string
+	Description      string
+	Text             string
+	Caption          string
+	Transcript       string
+	ImageDigest      string
 	ArticleHTML      string
 	ArticleTruncated bool
-	Files       []File
+	Files            []File
 	// Notes are extraction warnings, never content. Anything we could not
 	// read lands here so the analyzer can qualify the card instead of
 	// inventing content from a login wall or an error page.

@@ -184,3 +184,93 @@ func TestClipperLookupUpdateAndDuplicateNew(t *testing.T) {
 		t.Fatalf("expected new distinct card ID, got %+v (old=%d)", newResp, card.ID)
 	}
 }
+
+func clipperPost(t *testing.T, h http.Handler, body string) map[string]any {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/api/v1/capture", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("capture code = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal: %v (%s)", err, rec.Body.String())
+	}
+	return out
+}
+
+func seedClipperDuplicate(t *testing.T, st *store.Store, note string) (port.Capture, port.Card) {
+	t.Helper()
+	ctx := t.Context()
+	capRec, err := st.CreateCapture(ctx, port.Capture{Kind: "link", SourceURL: "https://example.com/dup?id=1", Title: "Dup"})
+	if err != nil {
+		t.Fatalf("CreateCapture: %v", err)
+	}
+	card, err := st.CreateCard(ctx, port.Card{
+		CaptureID: &capRec.ID, Title: "Dup", Summary: "s", SourceURL: capRec.SourceURL, SourceNote: note,
+		Horizon: port.HorizonShortTerm, Status: port.StatusInbox,
+	})
+	if err != nil {
+		t.Fatalf("CreateCard: %v", err)
+	}
+	return capRec, card
+}
+
+func TestClipperAutoDuplicateIsReportedNotSilentlyDropped(t *testing.T) {
+	h, st := testHandler(t, t.TempDir())
+	_, card := seedClipperDuplicate(t, st, "old note")
+
+	out := clipperPost(t, h, "{\"url\":\"https://example.com/dup?id=1&utm_source=x\",\"article_html\":\"<p>new body</p>\",\"duplicate_mode\":\"auto\"}")
+	if out["duplicate"] != true {
+		t.Fatalf("auto duplicate response = %v, want duplicate:true", out)
+	}
+	ids, _ := out["card_ids"].([]any)
+	if len(ids) != 1 || int64(ids[0].(float64)) != card.ID {
+		t.Fatalf("auto duplicate card_ids = %v, want [%d]", out["card_ids"], card.ID)
+	}
+	got, _ := st.GetCapture(t.Context(), *card.CaptureID)
+	if strings.Contains(got.ArticleHTML, "new body") {
+		t.Fatalf("auto duplicate must not overwrite article, got %q", got.ArticleHTML)
+	}
+
+	legacy := clipperPost(t, h, "{\"url\":\"https://example.com/dup?id=1\",\"text\":\"again\"}")
+	if _, has := legacy["duplicate"]; has {
+		t.Fatalf("legacy response unexpectedly includes duplicate: %v", legacy)
+	}
+	if legacy["ok"] != true {
+		t.Fatalf("legacy response = %v", legacy)
+	}
+
+	fresh := clipperPost(t, h, "{\"url\":\"https://example.com/fresh-one\",\"text\":\"fresh text\",\"duplicate_mode\":\"auto\"}")
+	if fresh["duplicate"] == true {
+		t.Fatalf("fresh capture reported duplicate: %v", fresh)
+	}
+}
+
+func TestClipperUpdateAppendsNewNote(t *testing.T) {
+	h, st := testHandler(t, t.TempDir())
+	_, card := seedClipperDuplicate(t, st, "old note")
+
+	out := clipperPost(t, h, "{\"url\":\"https://example.com/dup?id=1\",\"caption\":\"new clipper note\",\"article_html\":\"<p>updated body</p>\",\"duplicate_mode\":\"update\",\"reanalyze\":false}")
+	if out["updated"] != true {
+		t.Fatalf("update response = %v", out)
+	}
+	got, err := st.GetCard(t.Context(), card.ID)
+	if err != nil {
+		t.Fatalf("GetCard: %v", err)
+	}
+	if !strings.Contains(got.SourceNote, "old note") || !strings.Contains(got.SourceNote, "new clipper note") {
+		t.Fatalf("SourceNote = %q, want old note preserved and new note appended", got.SourceNote)
+	}
+	if strings.Index(got.SourceNote, "old note") > strings.Index(got.SourceNote, "new clipper note") {
+		t.Fatalf("SourceNote order wrong: %q", got.SourceNote)
+	}
+
+	clipperPost(t, h, "{\"url\":\"https://example.com/dup?id=1\",\"caption\":\"new clipper note\",\"article_html\":\"<p>updated body</p>\",\"duplicate_mode\":\"update\",\"reanalyze\":false}")
+	got2, _ := st.GetCard(t.Context(), card.ID)
+	if strings.Count(got2.SourceNote, "new clipper note") != 1 {
+		t.Fatalf("note duplicated: %q", got2.SourceNote)
+	}
+}

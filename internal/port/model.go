@@ -442,18 +442,18 @@ type Capture struct {
 	Kind      string `json:"kind"`
 	SourceURL string `json:"source_url"`
 	Provenance
-	SourceChannel string    `json:"source_channel,omitempty"`
-	Title         string    `json:"title"`
-	Description   string    `json:"description"`
-	Text          string    `json:"text"`
-	Caption       string    `json:"caption"`
-	Transcript    string    `json:"transcript"`
-	ImageDigest   string    `json:"image_digest"`
+	SourceChannel    string    `json:"source_channel,omitempty"`
+	Title            string    `json:"title"`
+	Description      string    `json:"description"`
+	Text             string    `json:"text"`
+	Caption          string    `json:"caption"`
+	Transcript       string    `json:"transcript"`
+	ImageDigest      string    `json:"image_digest"`
 	ArticleHTML      string    `json:"article_html,omitempty"`
 	ArticleTruncated bool      `json:"article_truncated,omitempty"`
 	NormalizedURL    string    `json:"normalized_url,omitempty"`
-	Notes         []string  `json:"notes"`
-	CreatedAt     time.Time `json:"created_at"`
+	Notes            []string  `json:"notes"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 func (c *Capture) syncProvenance() {

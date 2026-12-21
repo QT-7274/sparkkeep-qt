@@ -45,6 +45,24 @@ document.addEventListener('DOMContentLoaded', async () => {
   let currentSelection = '';
   let articleClip = null;
   let duplicateInfo = null;
+  // 'idle' (no lookup needed) | 'pending' | 'done' | 'failed'
+  let lookupState = 'idle';
+  let lookupTarget = null; // { serverUrl, token, pageUrl }
+
+  function refreshSubmitAvailability() {
+    elements.submitBtn.disabled = lookupState === 'pending';
+  }
+
+  function applyDuplicateInfo(body) {
+    duplicateInfo = body;
+    const statusText = body.has_article ? '已有正文快照' : '当前仅存链接（无正文）';
+    elements.duplicateDetail.textContent = '《' + (body.title || (activeTab && activeTab.url) || '') + '》 · ' + statusText;
+    elements.reanalyzeCheckbox.checked = !body.has_article;
+    const updateRadio = document.querySelector('input[name="duplicate-mode"][value="update"]');
+    if (updateRadio) updateRadio.checked = true;
+    elements.duplicateBanner.classList.remove('hidden');
+    updateSubmitLabel();
+  }
 
   function showToast(msg, type = 'success') {
     elements.toastBanner.textContent = msg;
@@ -165,25 +183,31 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function lookupDuplicate(serverUrl, token, pageUrl) {
-    if (!serverUrl || !pageUrl || !/^https?:\/\//i.test(pageUrl)) return;
+    if (!serverUrl || !pageUrl || !/^https?:\/\//i.test(pageUrl)) {
+      lookupState = 'idle';
+      refreshSubmitAvailability();
+      return;
+    }
+    lookupTarget = { serverUrl, token, pageUrl };
+    lookupState = 'pending';
+    refreshSubmitAvailability();
     try {
-      const res = await fetch(`${serverUrl}/api/v1/captures/lookup?url=${encodeURIComponent(pageUrl)}`, {
+      const res = await fetch(serverUrl + '/api/v1/captures/lookup?url=' + encodeURIComponent(pageUrl), {
         method: 'GET',
         headers: buildHeaders(token, false),
         credentials: 'include',
       });
-      if (!res.ok) return;
       const body = await parseJsonSafe(res);
-      if (body && body.ok && body.found) {
-        duplicateInfo = body;
-        const statusText = body.has_article ? '已有正文快照' : '当前仅存链接（无正文）';
-        elements.duplicateDetail.textContent = `《${body.title || pageUrl}》 · ${statusText}`;
-        elements.reanalyzeCheckbox.checked = !body.has_article;
-        elements.duplicateBanner.classList.remove('hidden');
-        updateSubmitLabel();
+      if (!res.ok || !body || !body.ok) {
+        lookupState = 'failed';
+        return;
       }
+      lookupState = 'done';
+      if (body.found) applyDuplicateInfo(body);
     } catch {
-      // Non-fatal lookup failure
+      lookupState = 'failed';
+    } finally {
+      refreshSubmitAvailability();
     }
   }
 
@@ -205,6 +229,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     connResult = await checkConnection(config.serverUrl, config.token);
   }
 
+  let lookupPromise = Promise.resolve();
   try {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     if (tabs && tabs.length > 0) {
@@ -213,7 +238,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       elements.pageUrl.textContent = activeTab.url || '';
 
       if (connResult.ok && activeTab.url) {
-        lookupDuplicate(config.serverUrl, config.token, activeTab.url);
+        lookupPromise = lookupDuplicate(config.serverUrl, config.token, activeTab.url);
       }
 
       if (activeTab.id && activeTab.url && /^https?:\/\//i.test(activeTab.url)) {
@@ -266,6 +291,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     console.error('Failed to query active tab:', err);
     elements.pageTitle.textContent = 'Unable to read active tab';
   }
+  await lookupPromise;
 
   // Fallback action buttons when qualityWarning triggers
   elements.fallbackSelectionBtn.addEventListener('click', () => {
@@ -325,7 +351,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (result.ok) {
       if (activeTab && activeTab.url) {
-        lookupDuplicate(url.replace(/\/+$/, ''), token, activeTab.url);
+        await lookupDuplicate(url.replace(/\/+$/, ''), token, activeTab.url);
       }
       setTimeout(() => {
         elements.settingsView.classList.add('hidden');
@@ -336,6 +362,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   elements.captureForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (lookupState === 'pending') {
+      showToast('正在检查是否已收藏，请稍候…', 'error');
+      return;
+    }
 
     const cfg = await getConfig();
     if (!cfg.serverUrl) {
@@ -354,7 +384,22 @@ document.addEventListener('DOMContentLoaded', async () => {
       .filter(Boolean);
     const note = elements.cardNote.value.trim();
     const includeArticle = elements.includeArticle ? elements.includeArticle.checked : true;
-    const duplicateMode = getSelectedDuplicateMode();
+    let duplicateMode = getSelectedDuplicateMode();
+    if (lookupState === 'failed' && (!duplicateInfo || !duplicateInfo.found)) {
+      // Lookup failed earlier: retry once instead of silently falling through to auto.
+      if (lookupTarget) {
+        await lookupDuplicate(lookupTarget.serverUrl, lookupTarget.token, lookupTarget.pageUrl);
+      }
+      if (lookupState === 'failed') {
+        showToast('无法确认是否已收藏（查重失败），未保存。请检查连接后重试。', 'error');
+        return;
+      }
+      if (duplicateInfo && duplicateInfo.found) {
+        showToast('此页面已收藏过，请选择“覆盖更新正文”或“另存为新条目”。', 'error');
+        return;
+      }
+      duplicateMode = getSelectedDuplicateMode();
+    }
 
     let combinedNote = note;
     if (currentSelection && !combinedNote.includes(currentSelection)) {
@@ -385,6 +430,19 @@ Quote:
       payload.article_truncated = Boolean(articleClip.truncated);
     }
 
+    let finalPayload = payload;
+    if (self.SparkkeepPayload) {
+      const fit = self.SparkkeepPayload.fitPayloadToLimit(payload);
+      if (!fit.fits) {
+        showToast('内容过大，无法发送（超过 900 KB 上限）。', 'error');
+        return;
+      }
+      finalPayload = fit.payload;
+      if (fit.truncated) {
+        elements.articleTruncatedNote.classList.remove('hidden');
+      }
+    }
+
     elements.submitBtn.disabled = true;
     const prevLabel = elements.submitBtnLabel.textContent;
     elements.submitBtnLabel.textContent = 'Saving...';
@@ -394,13 +452,28 @@ Quote:
         method: 'POST',
         headers: buildHeaders(cfg.token, true),
         credentials: 'include',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(finalPayload),
       });
 
       const body = await parseJsonSafe(res);
+      if (res.ok && body && body.ok && body.duplicate) {
+        // Server found an existing capture under auto mode and did not save.
+        applyDuplicateInfo({
+          found: true,
+          title: body.title,
+          has_article: Boolean(body.has_article),
+          card_id: Array.isArray(body.card_ids) ? body.card_ids[0] : undefined,
+          capture_id: body.capture_id,
+        });
+        lookupState = 'done';
+        showToast('此页面已收藏过，本次未保存。请选择“覆盖更新正文”或“另存为新条目”后再保存。', 'error');
+        elements.submitBtn.disabled = false;
+        elements.submitBtnLabel.textContent = prevLabel;
+        return;
+      }
       if (res.ok && body && body.ok) {
         const msg = body.updated
-          ? '已更新正文快照！（已保留原备注与标签）'
+          ? '已更新正文快照！（原备注与标签已保留，本次新备注已追加）'
           : (body.article_truncated ? '已保存（正文过长已安全截断）' : 'Spark captured!');
         showToast(msg, 'success');
         setTimeout(() => window.close(), 1100);
@@ -416,6 +489,9 @@ Quote:
       elements.submitBtnLabel.textContent = prevLabel;
     }
   });
+
+  // Initial lookup (if any) has settled and the submit handler is attached.
+  refreshSubmitAvailability();
 
   document.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {

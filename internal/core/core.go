@@ -27,8 +27,6 @@ import (
 	"sparkkeep/internal/analyze"
 	"sparkkeep/internal/asr"
 	"sparkkeep/internal/capture"
-	"sparkkeep/internal/sanitizehtml"
-	"sparkkeep/internal/urlnorm"
 	"sparkkeep/internal/config"
 	"sparkkeep/internal/feed"
 	"sparkkeep/internal/joplin"
@@ -36,6 +34,8 @@ import (
 	"sparkkeep/internal/obsidian"
 	"sparkkeep/internal/port"
 	"sparkkeep/internal/research"
+	"sparkkeep/internal/sanitizehtml"
+	"sparkkeep/internal/urlnorm"
 	"sparkkeep/internal/webhook"
 )
 
@@ -417,15 +417,22 @@ func (s *Service) Capture(ctx context.Context, raw string) ([]int64, error) {
 func (s *Service) CaptureShare(ctx context.Context, share capture.Share) ([]int64, error) {
 	var existingCap *port.Capture
 	sourceURL := strings.TrimSpace(share.URL)
+	// Key the per-URL lock on the normalized URL so concurrent captures that
+	// differ only by tracking params, host case, fragment, or trailing slash
+	// are serialized against each other.
+	lockKey := sourceURL
+	if n := urlnorm.Normalize(sourceURL); n != "" {
+		lockKey = n
+	}
 	if sourceURL != "" {
 		s.captureMu.Lock()
 		if s.captureLocks == nil {
 			s.captureLocks = make(map[string]*urlLock)
 		}
-		lk, ok := s.captureLocks[sourceURL]
+		lk, ok := s.captureLocks[lockKey]
 		if !ok {
 			lk = &urlLock{}
-			s.captureLocks[sourceURL] = lk
+			s.captureLocks[lockKey] = lk
 		}
 		lk.refCount++
 		s.captureMu.Unlock()
@@ -436,7 +443,7 @@ func (s *Service) CaptureShare(ctx context.Context, share capture.Share) ([]int6
 			s.captureMu.Lock()
 			lk.refCount--
 			if lk.refCount == 0 {
-				delete(s.captureLocks, sourceURL)
+				delete(s.captureLocks, lockKey)
 			}
 			s.captureMu.Unlock()
 		}()
@@ -1551,13 +1558,6 @@ func (s *Service) extractAudio(ctx context.Context, in capture.File) (capture.Fi
 	return capture.File{Name: "audio.wav", Mime: "audio/wav", Data: wav}, nil
 }
 
-func clipBytes(s string, n int) string {
-	if n <= 0 || len(s) <= n {
-		return s
-	}
-	return s[:n]
-}
-
 func clipRunes(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
@@ -2311,7 +2311,6 @@ func (s *Service) autoExportCard(ctx context.Context, cardID int64) {
 	}()
 }
 
-
 // CaptureLookupResult describes whether a URL has already been captured.
 type CaptureLookupResult struct {
 	Found      bool      `json:"found"`
@@ -2415,6 +2414,19 @@ func (s *Service) UpdateCaptureArticle(ctx context.Context, share capture.Share)
 		cardID = card.ID
 	}
 
+	// Append a newly typed note to the existing card note; never replace it.
+	if note := strings.TrimSpace(share.Caption); note != "" && cardID > 0 {
+		if card, gerr := s.Store.GetCard(ctx, cardID); gerr == nil && !noteAlreadyPresent(card.SourceNote, note) {
+			merged := note
+			if existing := strings.TrimSpace(card.SourceNote); existing != "" {
+				merged = existing + "\n\n" + note
+			}
+			if _, uerr := s.Store.UpdateCard(ctx, cardID, port.CardPatch{Note: &merged}); uerr != nil {
+				s.Logf("core: append note on update %d: %v", cardID, uerr)
+			}
+		}
+	}
+
 	shouldReanalyze := !hadArticle
 	if share.Reanalyze != nil {
 		shouldReanalyze = *share.Reanalyze
@@ -2430,4 +2442,21 @@ func (s *Service) UpdateCaptureArticle(ctx context.Context, share capture.Share)
 		CardID:           cardID,
 		ArticleTruncated: updatedCap.ArticleTruncated,
 	}, nil
+}
+
+// noteAlreadyPresent reports whether note already appears as a paragraph of existing.
+func noteAlreadyPresent(existing, note string) bool {
+	existing = strings.TrimSpace(existing)
+	if existing == "" {
+		return false
+	}
+	if existing == note {
+		return true
+	}
+	for _, part := range strings.Split(existing, "\n\n") {
+		if strings.TrimSpace(part) == note {
+			return true
+		}
+	}
+	return false
 }

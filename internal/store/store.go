@@ -46,7 +46,12 @@ func New(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("store: migrate: %w", err)
 	}
-	return &Store{db: db}, nil
+	st := &Store{db: db}
+	if err := st.backfillNormalizedURLs(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: backfill normalized_url: %w", err)
+	}
+	return st, nil
 }
 
 func (s *Store) Ping(ctx context.Context) error {

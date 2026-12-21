@@ -85,7 +85,7 @@
     const cjk = t.match(/[぀-ヿ㐀-鿿豈-﫿]/g);
     const cjkCount = cjk ? cjk.length : 0;
     const latin = t.replace(/[぀-ヿ㐀-鿿豈-﫿]/g, ' ')
-      .split(/s+/).filter(Boolean).length;
+      .split(/\s+/).filter(Boolean).length;
     return cjkCount + latin;
   }
 
@@ -152,8 +152,20 @@
 
     const mainAuthor = extractXAuthorHandle(tweets[mainIdx]);
     const threadTweets = [tweets[mainIdx]];
-    // Collect contiguous same-author thread tweets following the main tweet
     if (mainAuthor) {
+      // Collect contiguous same-author thread tweets preceding the main tweet
+      // (kept in chronological order, above the main tweet).
+      const before = [];
+      for (let i = mainIdx - 1; i >= 0; i--) {
+        const author = extractXAuthorHandle(tweets[i]);
+        if (author === mainAuthor) {
+          before.unshift(tweets[i]);
+        } else {
+          break;
+        }
+      }
+      threadTweets.unshift(...before);
+      // Collect contiguous same-author thread tweets following the main tweet
       for (let i = mainIdx + 1; i < tweets.length; i++) {
         const author = extractXAuthorHandle(tweets[i]);
         if (author === mainAuthor) {

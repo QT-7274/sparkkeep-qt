@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, BookOpen, ExternalLink, X } from 'lucide-react';
 import { useLocale } from '../../i18n';
+import '../../styles/article-reader.css';
 
 export interface ArticleReaderProps {
   html: string;

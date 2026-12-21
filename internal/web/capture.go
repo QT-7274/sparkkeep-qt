@@ -77,6 +77,24 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 		share.DuplicateMode = dupMode
 		share.Reanalyze = req.Reanalyze
 
+		// Clipper requests that explicitly send duplicate_mode="auto" get a
+		// distinguishable duplicate response instead of the legacy silent
+		// "already captured" success, so the popup can offer update / save-as-new.
+		// Callers that omit duplicate_mode (bookmarklet, curl, channels) are unchanged.
+		if dupMode == "auto" && url != "" {
+			if look, lerr := a.svc.LookupCaptureByURL(r.Context(), url); lerr == nil && look.Found && look.CardID > 0 {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":          true,
+					"duplicate":   true,
+					"card_ids":    []int64{look.CardID},
+					"capture_id":  look.CaptureID,
+					"title":       look.Title,
+					"has_article": look.HasArticle,
+				})
+				return
+			}
+		}
+
 		if dupMode == "update" && url != "" {
 			upd, uerr := a.svc.UpdateCaptureArticle(r.Context(), share)
 			if uerr == nil {
@@ -117,6 +135,21 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 			}
 			a.fail(w, err)
 			return
+		}
+		// Lost a race with a concurrent capture of the same normalized URL:
+		// CaptureShare treated it as a duplicate and returned no ids.
+		if dupMode == "auto" && url != "" && len(ids) == 0 {
+			if look, lerr := a.svc.LookupCaptureByURL(r.Context(), url); lerr == nil && look.Found && look.CardID > 0 {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":          true,
+					"duplicate":   true,
+					"card_ids":    []int64{look.CardID},
+					"capture_id":  look.CaptureID,
+					"title":       look.Title,
+					"has_article": look.HasArticle,
+				})
+				return
+			}
 		}
 		a.applyCapturePrefs(r.Context(), ids, req.Horizon, req.Tags)
 		articleTruncated := req.ArticleTruncated

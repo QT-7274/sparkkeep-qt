@@ -1,4 +1,5 @@
 // Sparkkeep Web Clipper - Background Service Worker
+importScripts('payload.js');
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
@@ -39,10 +40,22 @@ async function extractArticle(tabId) {
   }
 }
 
+function flashBadge(tabId, text, color, title) {
+  const target = tabId ? { tabId } : {};
+  chrome.action.setBadgeText({ text, ...target });
+  chrome.action.setBadgeBackgroundColor({ color, ...target });
+  chrome.action.setTitle({ title: title || 'Save to Sparkkeep (Alt+Shift+S)', ...target });
+  setTimeout(() => {
+    chrome.action.setBadgeText({ text: '', ...target });
+    chrome.action.setTitle({ title: 'Save to Sparkkeep (Alt+Shift+S)', ...target });
+  }, text === 'dup' ? 5000 : 2000);
+}
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const items = await chrome.storage.local.get(['sparkkeep_url', 'sparkkeep_token']);
   const serverUrl = (items.sparkkeep_url || '').replace(/\/+$/, '');
   const token = items.sparkkeep_token;
+  const tabId = tab ? tab.id : undefined;
 
   if (!serverUrl) {
     chrome.action.openPopup();
@@ -52,11 +65,13 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   let payload = {
     url: tab ? tab.url : '',
     title: tab ? tab.title : 'Captured Spark',
+    // Ask the server to report duplicates explicitly instead of silently
+    // treating an already-saved URL as a successful save.
+    duplicate_mode: 'auto',
   };
 
   if (info.menuItemId === 'sparkkeep-save-selection' && info.selectionText) {
-    payload.text = `Quote:
-"${info.selectionText}"`;
+    payload.text = 'Quote:\n"' + info.selectionText + '"';
   } else if (info.menuItemId === 'sparkkeep-save-link' && info.linkUrl) {
     payload.url = info.linkUrl;
     payload.title = info.selectionText || info.linkUrl;
@@ -69,31 +84,44 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     }
   }
 
+  if (self.SparkkeepPayload) {
+    const fit = self.SparkkeepPayload.fitPayloadToLimit(payload);
+    if (!fit.fits) {
+      flashBadge(tabId, '!', '#ef4444', 'Sparkkeep: content too large to save');
+      return;
+    }
+    payload = fit.payload;
+  }
+
   try {
     const headers = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (token) headers['Authorization'] = 'Bearer ' + token;
 
-    const res = await fetch(`${serverUrl}/api/v1/capture`, {
+    const res = await fetch(serverUrl + '/api/v1/capture', {
       method: 'POST',
       headers,
       credentials: 'include',
       body: JSON.stringify(payload),
     });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
 
-    if (res.ok) {
-      chrome.action.setBadgeText({ text: '✓', tabId: tab ? tab.id : undefined });
-      chrome.action.setBadgeBackgroundColor({ color: '#10b981' });
-      setTimeout(() => {
-        chrome.action.setBadgeText({ text: '', tabId: tab ? tab.id : undefined });
-      }, 2000);
+    if (res.ok && body && body.duplicate) {
+      // Already saved: nothing was written or updated. Tell the user plainly.
+      flashBadge(tabId, 'dup', '#f59e0b', 'Sparkkeep: already saved — not updated. Open the clipper popup to update or save as new.');
+    } else if (res.ok && body && body.discarded) {
+      flashBadge(tabId, '!', '#ef4444', 'Sparkkeep: discarded by noise gate');
+    } else if (res.ok) {
+      flashBadge(tabId, '✓', '#10b981', 'Sparkkeep: saved');
     } else {
-      chrome.action.setBadgeText({ text: '!', tabId: tab ? tab.id : undefined });
-      chrome.action.setBadgeBackgroundColor({ color: '#ef4444' });
-      setTimeout(() => {
-        chrome.action.setBadgeText({ text: '', tabId: tab ? tab.id : undefined });
-      }, 2000);
+      flashBadge(tabId, '!', '#ef4444', 'Sparkkeep: save failed (HTTP ' + res.status + ')');
     }
   } catch (err) {
     console.error('Failed to capture context item to Sparkkeep:', err);
+    flashBadge(tabId, '!', '#ef4444', 'Sparkkeep: server unreachable');
   }
 });
