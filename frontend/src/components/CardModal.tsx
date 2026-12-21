@@ -125,7 +125,6 @@ export const CardModal: React.FC<CardModalProps> = ({
   const [isReportExpanded, setIsReportExpanded] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [contentTab, setContentTab] = useState<'summary' | 'article'>('summary');
-  useEffect(() => { setContentTab('summary'); }, [card.id]);
   const autosaveTimerRef = useRef<any>(null);
   const reportContainerRef = useRef<HTMLDivElement>(null);
   const mainColRef = useRef<HTMLDivElement>(null);

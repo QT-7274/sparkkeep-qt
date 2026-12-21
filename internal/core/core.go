@@ -456,31 +456,38 @@ func (s *Service) CaptureShare(ctx context.Context, share capture.Share) ([]int6
 	dupMode := strings.ToLower(strings.TrimSpace(share.DuplicateMode))
 	if sourceURL != "" && s.Store != nil && dupMode != "new" {
 		capRec, capErr := s.Store.GetCaptureByNormalizedURL(ctx, sourceURL)
-		if capErr != nil {
-			capRec, capErr = s.Store.GetCaptureBySourceURL(ctx, sourceURL)
+		// GetCaptureByNormalizedURL already falls back to pre-v23 rows by source_url.
+		if capErr != nil && !errors.Is(capErr, port.ErrNotFound) {
+			return nil, capErr
 		}
 		if capErr == nil {
-			_, cardErr := s.Store.GetCardByCaptureID(ctx, capRec.ID)
-			if cardErr != nil {
-				_, cardErr = s.Store.GetCardBySourceURL(ctx, capRec.SourceURL)
-			}
+			card, cardErr := s.linkedCardForCapture(ctx, capRec)
 			if cardErr == nil {
-				if derr := s.handleDuplicate(ctx, capRec, share.Caption); derr != nil {
+				if derr := s.handleDuplicate(ctx, capRec, &card, share.Caption); derr != nil {
 					s.Logf("core: duplicate handle: %v", derr)
 				}
 				return []int64{}, nil
 			}
+			if !errors.Is(cardErr, port.ErrNotFound) {
+				return nil, cardErr
+			}
 			// If no card exists (e.g. previous attempt was discarded by noise gate), allow re-triage!
 			existingCap = &capRec
-		} else if existingCard, err := s.Store.GetCardBySourceURL(ctx, sourceURL); err == nil {
-			cap := port.Capture{
-				SourceURL: existingCard.SourceURL,
-				Title:     existingCard.Title,
+		} else {
+			existingCard, err := s.findLegacyCardByURL(ctx, sourceURL)
+			if err == nil {
+				cap := port.Capture{
+					SourceURL: existingCard.SourceURL,
+					Title:     existingCard.Title,
+				}
+				if derr := s.handleDuplicate(ctx, cap, &existingCard, share.Caption); derr != nil {
+					s.Logf("core: duplicate handle legacy: %v", derr)
+				}
+				return []int64{}, nil
 			}
-			if derr := s.handleDuplicate(ctx, cap, share.Caption); derr != nil {
-				s.Logf("core: duplicate handle legacy: %v", derr)
+			if !errors.Is(err, port.ErrNotFound) {
+				return nil, err
 			}
-			return []int64{}, nil
 		}
 	}
 
@@ -509,8 +516,8 @@ func (s *Service) CaptureShare(ctx context.Context, share capture.Share) ([]int6
 		if cerr != nil {
 			if errors.Is(cerr, port.ErrConflict) || strings.Contains(cerr.Error(), "UNIQUE constraint failed") {
 				if exCap, gerr := s.Store.GetCaptureBySourceURL(ctx, sourceURL); gerr == nil {
-					if _, cardErr := s.Store.GetCardBySourceURL(ctx, sourceURL); cardErr == nil {
-						if derr := s.handleDuplicate(ctx, exCap, share.Caption); derr != nil {
+					if card, cardErr := s.linkedCardForCapture(ctx, exCap); cardErr == nil {
+						if derr := s.handleDuplicate(ctx, exCap, &card, share.Caption); derr != nil {
 							s.Logf("core: duplicate handle on conflict: %v", derr)
 						}
 						return []int64{}, nil
@@ -622,9 +629,53 @@ func (s *Service) persistCapture(ctx context.Context, share capture.Share, fetch
 	return s.Store.CreateCapture(ctx, capRecord)
 }
 
-func (s *Service) handleDuplicate(ctx context.Context, existingCap port.Capture, caption string) error {
+// linkedCardForCapture returns the card that belongs to capRec: first the card
+// linked by capture_id, then (only when none is linked) the oldest card with the
+// same exact source_url. Only ErrNotFound triggers the fallback; real store
+// errors are returned as-is.
+func (s *Service) linkedCardForCapture(ctx context.Context, capRec port.Capture) (port.Card, error) {
+	card, err := s.Store.GetCardByCaptureID(ctx, capRec.ID)
+	if err == nil {
+		return card, nil
+	}
+	if !errors.Is(err, port.ErrNotFound) {
+		return port.Card{}, err
+	}
+	if strings.TrimSpace(capRec.SourceURL) == "" {
+		return port.Card{}, port.ErrNotFound
+	}
+	return s.Store.GetCardBySourceURL(ctx, capRec.SourceURL)
+}
+
+// findLegacyCardByURL looks for a card that predates captures (card row without
+// a capture row) by exact source_url, then by the normalized form of rawURL.
+func (s *Service) findLegacyCardByURL(ctx context.Context, rawURL string) (port.Card, error) {
+	card, err := s.Store.GetCardBySourceURL(ctx, rawURL)
+	if err == nil || !errors.Is(err, port.ErrNotFound) {
+		return card, err
+	}
+	norm := urlnorm.Normalize(rawURL)
+	if norm != "" && norm != strings.TrimSpace(rawURL) {
+		return s.Store.GetCardBySourceURL(ctx, norm)
+	}
+	return port.Card{}, port.ErrNotFound
+}
+
+// handleDuplicate records a repeat capture against the card the duplicate was
+// matched to. When targetCard is nil the card is resolved from existingCap with
+// the same rules as the duplicate lookup.
+func (s *Service) handleDuplicate(ctx context.Context, existingCap port.Capture, targetCard *port.Card, caption string) error {
 	caption = strings.TrimSpace(caption)
-	existing, err := s.Store.GetCardBySourceURL(ctx, existingCap.SourceURL)
+	var existing port.Card
+	var err error
+	if targetCard != nil {
+		existing = *targetCard
+	} else {
+		existing, err = s.linkedCardForCapture(ctx, existingCap)
+		if err != nil && existingCap.ID == 0 && errors.Is(err, port.ErrNotFound) {
+			existing, err = s.findLegacyCardByURL(ctx, existingCap.SourceURL)
+		}
+	}
 	if err != nil {
 		title := existingCap.Title
 		if title == "" {
@@ -663,7 +714,7 @@ func (s *Service) handleDuplicate(ctx context.Context, existingCap port.Capture,
 
 func (s *Service) handleDuplicateCard(ctx context.Context, card port.Card) error {
 	cap := port.Capture{SourceURL: card.SourceURL, Title: card.Title}
-	return s.handleDuplicate(ctx, cap, card.SourceNote)
+	return s.handleDuplicate(ctx, cap, &card, card.SourceNote)
 }
 
 func cardFromIdea(idea analyze.Idea, res analyze.AnalysisResult, url, note string) port.Card {
@@ -2332,10 +2383,25 @@ func (s *Service) LookupCaptureByURL(ctx context.Context, rawURL string) (Captur
 	}
 	capRec, err := s.Store.GetCaptureByNormalizedURL(ctx, rawURL)
 	if err != nil {
-		if errors.Is(err, port.ErrNotFound) {
-			return CaptureLookupResult{Found: false}, nil
+		if !errors.Is(err, port.ErrNotFound) {
+			return CaptureLookupResult{}, err
 		}
-		return CaptureLookupResult{}, err
+		// Legacy data: a card saved before captures existed.
+		card, lerr := s.findLegacyCardByURL(ctx, rawURL)
+		if lerr != nil {
+			if errors.Is(lerr, port.ErrNotFound) {
+				return CaptureLookupResult{Found: false}, nil
+			}
+			return CaptureLookupResult{}, lerr
+		}
+		return CaptureLookupResult{
+			Found:      true,
+			CaptureID:  0,
+			CardID:     card.ID,
+			Title:      card.Title,
+			HasArticle: false,
+			CreatedAt:  card.CreatedAt,
+		}, nil
 	}
 	res := CaptureLookupResult{
 		Found:      true,
@@ -2344,16 +2410,14 @@ func (s *Service) LookupCaptureByURL(ctx context.Context, rawURL string) (Captur
 		HasArticle: strings.TrimSpace(capRec.ArticleHTML) != "",
 		CreatedAt:  capRec.CreatedAt,
 	}
-	if card, cerr := s.Store.GetCardByCaptureID(ctx, capRec.ID); cerr == nil {
+	card, cerr := s.linkedCardForCapture(ctx, capRec)
+	if cerr == nil {
 		res.CardID = card.ID
 		if res.Title == "" {
 			res.Title = card.Title
 		}
-	} else if card, cerr := s.Store.GetCardBySourceURL(ctx, capRec.SourceURL); cerr == nil {
-		res.CardID = card.ID
-		if res.Title == "" {
-			res.Title = card.Title
-		}
+	} else if !errors.Is(cerr, port.ErrNotFound) {
+		return CaptureLookupResult{}, cerr
 	}
 	return res, nil
 }
@@ -2380,7 +2444,10 @@ func (s *Service) UpdateCaptureArticle(ctx context.Context, share capture.Share)
 	}
 	capRec, err := s.Store.GetCaptureByNormalizedURL(ctx, sourceURL)
 	if err != nil {
-		return UpdateCaptureResult{}, err
+		if !errors.Is(err, port.ErrNotFound) {
+			return UpdateCaptureResult{}, err
+		}
+		return s.updateLegacyCardArticle(ctx, share, sourceURL)
 	}
 
 	hadArticle := strings.TrimSpace(capRec.ArticleHTML) != ""
@@ -2408,10 +2475,10 @@ func (s *Service) UpdateCaptureArticle(ctx context.Context, share capture.Share)
 	}
 
 	var cardID int64
-	if card, cerr := s.Store.GetCardByCaptureID(ctx, updatedCap.ID); cerr == nil {
+	if card, cerr := s.linkedCardForCapture(ctx, updatedCap); cerr == nil {
 		cardID = card.ID
-	} else if card, cerr := s.Store.GetCardBySourceURL(ctx, updatedCap.SourceURL); cerr == nil {
-		cardID = card.ID
+	} else if !errors.Is(cerr, port.ErrNotFound) {
+		return UpdateCaptureResult{}, cerr
 	}
 
 	// Append a newly typed note to the existing card note; never replace it.
@@ -2441,6 +2508,71 @@ func (s *Service) UpdateCaptureArticle(ctx context.Context, share capture.Share)
 		CaptureID:        updatedCap.ID,
 		CardID:           cardID,
 		ArticleTruncated: updatedCap.ArticleTruncated,
+	}, nil
+}
+
+// updateLegacyCardArticle handles "overwrite article" for a legacy card that has
+// no capture row: it creates a capture holding the article, links the legacy card
+// to it, and keeps the card's notes, comments, status, horizon, and tags.
+func (s *Service) updateLegacyCardArticle(ctx context.Context, share capture.Share, sourceURL string) (UpdateCaptureResult, error) {
+	legacyCard, err := s.findLegacyCardByURL(ctx, sourceURL)
+	if err != nil {
+		return UpdateCaptureResult{}, err
+	}
+
+	cleanHTML, truncated := sanitizehtml.SanitizeAndTruncate(share.ArticleHTML, sanitizehtml.DefaultMaxBytes)
+	isTruncated := truncated || share.ArticleTruncated
+	plain := sanitizehtml.PlainText(cleanHTML)
+
+	title := strings.TrimSpace(share.Title)
+	if title == "" {
+		title = legacyCard.Title
+	}
+	newCap, err := s.Store.CreateCapture(ctx, port.Capture{
+		Kind:             capture.KindLink,
+		SourceURL:        sourceURL,
+		NormalizedURL:    urlnorm.Normalize(sourceURL),
+		SourceChannel:    share.SourceChannel,
+		Title:            clipRunes(title, 1000),
+		Text:             clipRunes(plain, 50000),
+		Caption:          clipRunes(strings.TrimSpace(share.Caption), 5000),
+		ArticleHTML:      cleanHTML,
+		ArticleTruncated: isTruncated,
+	})
+	if err != nil {
+		return UpdateCaptureResult{}, err
+	}
+
+	if _, lerr := s.Store.UpdateCard(ctx, legacyCard.ID, port.CardPatch{CaptureID: &newCap.ID}); lerr != nil {
+		return UpdateCaptureResult{}, lerr
+	}
+
+	if note := strings.TrimSpace(share.Caption); note != "" {
+		if card, gerr := s.Store.GetCard(ctx, legacyCard.ID); gerr == nil && !noteAlreadyPresent(card.SourceNote, note) {
+			merged := note
+			if existing := strings.TrimSpace(card.SourceNote); existing != "" {
+				merged = existing + "\n\n" + note
+			}
+			if _, uerr := s.Store.UpdateCard(ctx, legacyCard.ID, port.CardPatch{Note: &merged}); uerr != nil {
+				s.Logf("core: append note on legacy update %d: %v", legacyCard.ID, uerr)
+			}
+		}
+	}
+
+	shouldReanalyze := true // the legacy card had no stored article snapshot
+	if share.Reanalyze != nil {
+		shouldReanalyze = *share.Reanalyze
+	}
+	if shouldReanalyze {
+		if _, rerr := s.ReanalyzeCard(ctx, legacyCard.ID); rerr != nil {
+			s.Logf("core: reanalyze legacy card %d: %v", legacyCard.ID, rerr)
+		}
+	}
+
+	return UpdateCaptureResult{
+		CaptureID:        newCap.ID,
+		CardID:           legacyCard.ID,
+		ArticleTruncated: newCap.ArticleTruncated,
 	}, nil
 }
 

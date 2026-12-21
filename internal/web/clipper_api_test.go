@@ -274,3 +274,141 @@ func TestClipperUpdateAppendsNewNote(t *testing.T) {
 		t.Fatalf("note duplicated: %q", got2.SourceNote)
 	}
 }
+
+func clipperIDs(v any) []int64 {
+	var out []int64
+	if arr, ok := v.([]any); ok {
+		for _, x := range arr {
+			out = append(out, int64(x.(float64)))
+		}
+	}
+	return out
+}
+
+func TestClipperDuplicateAfterSaveAsNewTargetsNewestCard(t *testing.T) {
+	h, st := testHandler(t, t.TempDir())
+	ctx := t.Context()
+	_, oldest := seedClipperDuplicate(t, st, "oldest note")
+
+	newResp := clipperPost(t, h, `{"url":"https://example.com/dup?id=1","title":"Second Copy","article_html":"<p>Second copy body</p>","duplicate_mode":"new"}`)
+	ids := clipperIDs(newResp["card_ids"])
+	if len(ids) != 1 || ids[0] == oldest.ID {
+		t.Fatalf("save-as-new response = %v", newResp)
+	}
+	newestID := ids[0]
+	newestBefore, _ := st.GetCard(ctx, newestID)
+
+	// Legacy channel (no duplicate_mode) re-submits the same link with a caption.
+	clipperPost(t, h, `{"url":"https://example.com/dup?id=1","caption":"repeat note"}`)
+
+	newest, err := st.GetCard(ctx, newestID)
+	if err != nil {
+		t.Fatalf("GetCard newest: %v", err)
+	}
+	old, _ := st.GetCard(ctx, oldest.ID)
+	if !strings.Contains(newest.SourceNote, "repeat note") {
+		t.Fatalf("newest card %d note = %q (before %q), want repeat note appended", newestID, newest.SourceNote, newestBefore.SourceNote)
+	}
+	if strings.Contains(old.SourceNote, "repeat note") || old.SourceNote != "oldest note" {
+		t.Fatalf("oldest card note changed: %q", old.SourceNote)
+	}
+}
+
+func TestClipperDuplicateByNormalizedURLAppendsNote(t *testing.T) {
+	h, st := testHandler(t, t.TempDir())
+	ctx := t.Context()
+	_, card := seedClipperDuplicate(t, st, "base note")
+
+	clipperPost(t, h, `{"url":"https://example.com/dup?id=1&utm_source=test","caption":"tracking note"}`)
+
+	got, err := st.GetCard(ctx, card.ID)
+	if err != nil {
+		t.Fatalf("GetCard: %v", err)
+	}
+	if got.SourceNote != "base note\n\ntracking note" {
+		t.Fatalf("SourceNote = %q, want base note + tracking note", got.SourceNote)
+	}
+}
+
+func TestClipperLegacyCardWithoutCapture(t *testing.T) {
+	h, st := testHandler(t, t.TempDir())
+	ctx := t.Context()
+	legacyURL := "https://legacy.example.com/post?p=3"
+	card, err := st.CreateCard(ctx, port.Card{
+		Title: "Legacy", Summary: "s", SourceURL: legacyURL, SourceNote: "legacy note",
+		Tags: []string{"legacy-tag"}, Horizon: port.HorizonShortTerm, Status: port.StatusInbox,
+	})
+	if err != nil {
+		t.Fatalf("CreateCard: %v", err)
+	}
+	if card.CaptureID != nil {
+		t.Fatalf("seed card unexpectedly linked to capture %v", *card.CaptureID)
+	}
+
+	// Lookup (with tracking params) finds the legacy card.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/captures/lookup?url="+url.QueryEscape(legacyURL+"&utm_source=test"), nil))
+	var look struct {
+		Found      bool  `json:"found"`
+		CaptureID  int64 `json:"capture_id"`
+		CardID     int64 `json:"card_id"`
+		HasArticle bool  `json:"has_article"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &look); err != nil {
+		t.Fatalf("unmarshal lookup: %v (%s)", err, rec.Body.String())
+	}
+	if !look.Found || look.CaptureID != 0 || look.CardID != card.ID || look.HasArticle {
+		t.Fatalf("legacy lookup = %+v, want found with capture_id 0 card_id %d", look, card.ID)
+	}
+
+	// duplicate_mode=auto reports the duplicate instead of silently dropping it.
+	out := clipperPost(t, h, `{"url":"https://legacy.example.com/post?p=3","article_html":"<p>x</p>","duplicate_mode":"auto"}`)
+	if out["duplicate"] != true {
+		t.Fatalf("legacy auto response = %v, want duplicate:true", out)
+	}
+	if ids := clipperIDs(out["card_ids"]); len(ids) != 1 || ids[0] != card.ID {
+		t.Fatalf("legacy auto card_ids = %v, want [%d]", out["card_ids"], card.ID)
+	}
+
+	// duplicate_mode=update backfills a capture and links the legacy card.
+	upd := clipperPost(t, h, `{"url":"https://legacy.example.com/post?p=3","title":"Legacy","caption":"clipper note","article_html":"<article><p>legacy article body</p></article>","tags":["clip-tag"],"duplicate_mode":"update","reanalyze":false}`)
+	if upd["updated"] != true {
+		t.Fatalf("legacy update response = %v, want updated:true", upd)
+	}
+	if ids := clipperIDs(upd["card_ids"]); len(ids) != 1 || ids[0] != card.ID {
+		t.Fatalf("legacy update card_ids = %v, want [%d]", upd["card_ids"], card.ID)
+	}
+	got, err := st.GetCard(ctx, card.ID)
+	if err != nil {
+		t.Fatalf("GetCard: %v", err)
+	}
+	if got.CaptureID == nil || *got.CaptureID == 0 {
+		t.Fatalf("legacy card not linked to a capture: %v", got.CaptureID)
+	}
+	capRec, err := st.GetCapture(ctx, *got.CaptureID)
+	if err != nil {
+		t.Fatalf("GetCapture: %v", err)
+	}
+	if !strings.Contains(capRec.ArticleHTML, "legacy article body") || capRec.NormalizedURL == "" {
+		t.Fatalf("backfilled capture = %+v", capRec)
+	}
+	if got.SourceNote != "legacy note\n\nclipper note" {
+		t.Fatalf("SourceNote = %q, want legacy note preserved and clipper note appended", got.SourceNote)
+	}
+	if got.Status != port.StatusInbox || got.Horizon != port.HorizonShortTerm {
+		t.Fatalf("status/horizon changed: %s %s", got.Status, got.Horizon)
+	}
+	tagSet := map[string]bool{}
+	for _, tg := range got.Tags {
+		tagSet[tg] = true
+	}
+	if !tagSet["legacy-tag"] || !tagSet["clip-tag"] {
+		t.Fatalf("tags = %v, want legacy-tag preserved and clip-tag added", got.Tags)
+	}
+
+	// Afterwards the lookup resolves through the new capture.
+	look2, err := core.New(ctx, st, config.Config{}, nil).LookupCaptureByURL(ctx, legacyURL)
+	if err != nil || !look2.Found || look2.CaptureID != *got.CaptureID || look2.CardID != card.ID || !look2.HasArticle {
+		t.Fatalf("lookup after backfill = %+v err=%v", look2, err)
+	}
+}
