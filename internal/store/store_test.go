@@ -1130,17 +1130,17 @@ func TestCaptureUniqueByURL(t *testing.T) {
 		t.Fatalf("first CreateCapture: %v", err)
 	}
 
-	// Duplicate URL should conflict
-	_, err = s.CreateCapture(ctx, port.Capture{
+	// Duplicate URL is allowed at the store layer (supports duplicate_mode="new")
+	second, err := s.CreateCapture(ctx, port.Capture{
 		Kind:      "link",
 		SourceURL: "https://example.com/duplicate-test",
 		Title:     "Second",
 	})
-	if err == nil {
-		t.Fatalf("expected error on duplicate SourceURL, got nil")
+	if err != nil {
+		t.Fatalf("second CreateCapture: %v", err)
 	}
-	if !errors.Is(err, port.ErrConflict) {
-		t.Fatalf("duplicate error = %v, want port.ErrConflict", err)
+	if second.ID == 0 {
+		t.Fatalf("expected non-zero ID for second capture")
 	}
 
 	// Empty URLs must never conflict (partial index)

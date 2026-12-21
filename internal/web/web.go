@@ -140,9 +140,11 @@ func New(store port.Store, svc *core.Service, cfg config.Config) http.Handler {
 	mux.HandleFunc("PUT /api/v1/research/quiet-window", a.setQuietWindow)
 
 	mux.HandleFunc("POST /api/v1/capture", a.capture)
+	mux.HandleFunc("GET /api/v1/captures/lookup", a.lookupCapture)
 	mux.HandleFunc("GET /api/v1/captures/{id}", a.getCapture)
 	mux.HandleFunc("GET /api/v1/media/{name}", a.media)
 	mux.HandleFunc("POST /api/v1/auth/verify", a.verifyToken)
+	mux.HandleFunc("GET /api/v1/auth/check", a.authCheck)
 	mux.HandleFunc("GET /api/v1/setup/status", a.setupStatus)
 	mux.HandleFunc("POST /api/v1/setup", a.setup)
 	mux.HandleFunc("POST /api/v1/setup/demo", a.setupDemo)

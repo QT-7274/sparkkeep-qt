@@ -449,7 +449,9 @@ type Capture struct {
 	Caption       string    `json:"caption"`
 	Transcript    string    `json:"transcript"`
 	ImageDigest   string    `json:"image_digest"`
-	ArticleHTML   string    `json:"article_html,omitempty"`
+	ArticleHTML      string    `json:"article_html,omitempty"`
+	ArticleTruncated bool      `json:"article_truncated,omitempty"`
+	NormalizedURL    string    `json:"normalized_url,omitempty"`
 	Notes         []string  `json:"notes"`
 	CreatedAt     time.Time `json:"created_at"`
 }

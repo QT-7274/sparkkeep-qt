@@ -25,13 +25,16 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		var req struct {
-			URL         string   `json:"url"`
-			Text        string   `json:"text"`
-			Caption     string   `json:"caption"`
-			Title       string   `json:"title"`
-			ArticleHTML string   `json:"article_html"`
-			Horizon     string   `json:"horizon"`
-			Tags        []string `json:"tags"`
+			URL              string   `json:"url"`
+			Text             string   `json:"text"`
+			Caption          string   `json:"caption"`
+			Title            string   `json:"title"`
+			ArticleHTML      string   `json:"article_html"`
+			ArticleTruncated bool     `json:"article_truncated"`
+			DuplicateMode    string   `json:"duplicate_mode"`
+			Reanalyze        *bool    `json:"reanalyze"`
+			Horizon          string   `json:"horizon"`
+			Tags             []string `json:"tags"`
 		}
 		if err := decodeCaptureJSON(w, r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
@@ -42,6 +45,7 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 		caption := strings.TrimSpace(req.Caption)
 		title := strings.TrimSpace(req.Title)
 		articleHTML := strings.TrimSpace(req.ArticleHTML)
+		dupMode := strings.ToLower(strings.TrimSpace(req.DuplicateMode))
 		raw := url
 		if raw == "" {
 			raw = text
@@ -69,6 +73,32 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 		if articleHTML != "" {
 			share.ArticleHTML = articleHTML
 		}
+		share.ArticleTruncated = req.ArticleTruncated
+		share.DuplicateMode = dupMode
+		share.Reanalyze = req.Reanalyze
+
+		if dupMode == "update" && url != "" {
+			upd, uerr := a.svc.UpdateCaptureArticle(r.Context(), share)
+			if uerr == nil {
+				var ids []int64
+				if upd.CardID > 0 {
+					ids = []int64{upd.CardID}
+					a.applyCapturePrefs(r.Context(), ids, "", req.Tags)
+				}
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":                true,
+					"card_ids":          ids,
+					"updated":           true,
+					"article_truncated": upd.ArticleTruncated,
+				})
+				return
+			}
+			if !errors.Is(uerr, port.ErrNotFound) {
+				a.fail(w, uerr)
+				return
+			}
+		}
+
 		ids, err := a.svc.CaptureShare(r.Context(), share)
 		if err != nil {
 			if errors.Is(err, core.ErrNoiseGateDiscarded) {
@@ -89,7 +119,19 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.applyCapturePrefs(r.Context(), ids, req.Horizon, req.Tags)
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "card_ids": ids})
+		articleTruncated := req.ArticleTruncated
+		if len(ids) > 0 && a.store != nil {
+			if c, cerr := a.store.GetCard(r.Context(), ids[0]); cerr == nil && c.CaptureID != nil {
+				if capRec, gerr := a.store.GetCapture(r.Context(), *c.CaptureID); gerr == nil {
+					articleTruncated = capRec.ArticleTruncated
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":                true,
+			"card_ids":          ids,
+			"article_truncated": articleTruncated,
+		})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, a.maxUpload+(1<<20))
@@ -333,7 +375,66 @@ func (a *api) applyCapturePrefs(ctx context.Context, ids []int64, horizon string
 			_, _ = a.svc.Store.UpdateCard(ctx, id, patch)
 		}
 		if len(cleanTags) > 0 {
-			_ = a.svc.SetCardTags(ctx, id, cleanTags)
+			merged := mergeTags(nil, cleanTags)
+			if existing, gerr := a.svc.Store.GetCard(ctx, id); gerr == nil {
+				merged = mergeTags(existing.Tags, cleanTags)
+			}
+			_ = a.svc.SetCardTags(ctx, id, merged)
 		}
 	}
+}
+
+func (a *api) lookupCapture(w http.ResponseWriter, r *http.Request) {
+	rawURL := strings.TrimSpace(r.URL.Query().Get("url"))
+	if rawURL == "" {
+		writeErr(w, http.StatusBadRequest, "url query parameter is required")
+		return
+	}
+	res, err := a.svc.LookupCaptureByURL(r.Context(), rawURL)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	resp := map[string]any{
+		"ok":          true,
+		"found":       res.Found,
+		"has_article": res.HasArticle,
+	}
+	if res.Found {
+		resp["capture_id"] = res.CaptureID
+		if res.CardID > 0 {
+			resp["card_id"] = res.CardID
+		}
+		if res.Title != "" {
+			resp["title"] = res.Title
+		}
+		if !res.CreatedAt.IsZero() {
+			resp["created_at"] = res.CreatedAt
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (a *api) authCheck(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func mergeTags(existing, incoming []string) []string {
+	seen := make(map[string]bool, len(existing)+len(incoming))
+	out := make([]string, 0, len(existing)+len(incoming))
+	for _, list := range [][]string{existing, incoming} {
+		for _, t := range list {
+			t = strings.TrimSpace(strings.TrimPrefix(t, "#"))
+			if t == "" {
+				continue
+			}
+			key := strings.ToLower(t)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }

@@ -25,15 +25,46 @@
         <div id="page-url" class="preview-url" title="Page URL">...</div>
       </div>
 
+      <div id="duplicate-banner" class="alert-banner info hidden">
+        <div class="alert-title">已收藏过此页面 · Already Saved</div>
+        <div id="duplicate-detail" class="alert-desc"></div>
+        <div class="dup-mode-options">
+          <label class="radio-row">
+            <input type="radio" name="duplicate-mode" value="update" checked />
+            <span>覆盖更新正文（保留原备注和标签）</span>
+          </label>
+          <label class="checkbox-row indent" id="reanalyze-row">
+            <input type="checkbox" id="reanalyze-checkbox" />
+            <span>重新触发 AI 分诊</span>
+          </label>
+          <label class="radio-row">
+            <input type="radio" name="duplicate-mode" value="new" />
+            <span>另存为新条目</span>
+          </label>
+        </div>
+      </div>
+
+      <div id="quality-warning" class="alert-banner warning hidden">
+        <div class="alert-title">正文提取内容偏少或失败</div>
+        <div class="alert-desc">页面可能是强 SPA 或受限结构，避免存成空壳，可一键改存：</div>
+        <div class="alert-actions">
+          <button type="button" id="fallback-selection-btn" class="mini-btn hidden">改存选中文本</button>
+          <button type="button" id="fallback-url-btn" class="mini-btn">仅存链接与摘要</button>
+        </div>
+      </div>
+
       <div id="article-preview" class="article-preview hidden">
         <div class="article-preview-header">
-          <span class="selection-label">Article snapshot</span>
+          <span class="selection-label">正文快照 · Article Snapshot</span>
           <span id="article-wordcount" class="article-meta"></span>
+        </div>
+        <div id="article-truncated-note" class="truncated-inline hidden">
+          ⚠️ 正文过长已预截断，完整内容可点击原文查看
         </div>
         <div id="article-excerpt" class="article-excerpt"></div>
         <label class="checkbox-row">
           <input type="checkbox" id="include-article" checked />
-          <span>Save readable article body (Cubox-style)</span>
+          <span>保存可读全文（Cubox 模式）</span>
         </label>
       </div>
 
@@ -67,7 +98,7 @@
         </div>
 
         <button type="submit" id="submit-capture-btn" class="primary-btn">
-          <span>Capture Spark</span>
+          <span id="submit-btn-label">Capture Spark</span>
           <span class="btn-kbd">↵ Enter</span>
         </button>
       </form>
@@ -81,8 +112,8 @@
 
       <div class="form-group">
         <label for="server-url">Sparkkeep Server URL</label>
-        <input type="url" id="server-url" class="input-text" placeholder="https://spark.qblog.top or http://localhost:8080">
-        <span class="field-hint">Your private instance root address. If you use an EdgeOne password gate, unlock the site in this browser first so the sk_gate cookie is set.</span>
+        <input type="url" id="server-url" class="input-text" placeholder="http://127.0.0.1:18080 or https://spark.qblog.top">
+        <span class="field-hint">Auto-detects local direct connection and EdgeOne password gate. If gated, unlock the site in this browser first.</span>
       </div>
 
       <div class="form-group">

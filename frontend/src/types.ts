@@ -66,6 +66,8 @@ export interface Capture {
   transcript?: string;
   image_digest?: string;
   article_html?: string;
+  article_truncated?: boolean;
+  normalized_url?: string;
   notes?: string[];
   created_at?: string;
 }

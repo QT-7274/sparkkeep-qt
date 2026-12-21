@@ -154,6 +154,32 @@ func (s *stubStore) GetCaptureBySourceURL(_ context.Context, url string) (port.C
 	return port.Capture{}, port.ErrNotFound
 }
 
+func (s *stubStore) GetCaptureByNormalizedURL(_ context.Context, rawURL string) (port.Capture, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return port.Capture{}, port.ErrNotFound
+	}
+	for _, c := range s.captures {
+		if c.NormalizedURL == rawURL || c.SourceURL == rawURL {
+			return c, nil
+		}
+	}
+	return port.Capture{}, port.ErrNotFound
+}
+
+func (s *stubStore) GetCardByCaptureID(_ context.Context, captureID int64) (port.Card, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.cards {
+		if c.CaptureID != nil && *c.CaptureID == captureID {
+			return c, nil
+		}
+	}
+	return port.Card{}, port.ErrNotFound
+}
+
 func (s *stubStore) UpdateCapture(_ context.Context, c port.Capture) (port.Capture, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

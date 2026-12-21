@@ -124,6 +124,8 @@ export const CardModal: React.FC<CardModalProps> = ({
   const [isReportOpen, setIsReportOpen] = useState(status === 'review');
   const [isReportExpanded, setIsReportExpanded] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [contentTab, setContentTab] = useState<'summary' | 'article'>('summary');
+  useEffect(() => { setContentTab('summary'); }, [card.id]);
   const autosaveTimerRef = useRef<any>(null);
   const reportContainerRef = useRef<HTMLDivElement>(null);
   const mainColRef = useRef<HTMLDivElement>(null);
@@ -1237,14 +1239,37 @@ export const CardModal: React.FC<CardModalProps> = ({
             )}
 
             {capture?.article_html ? (
+              <div className="article-view-switcher" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={contentTab === 'summary'}
+                  className={`article-view-tab ${contentTab === 'summary' ? 'active' : ''}`}
+                  onClick={() => setContentTab('summary')}
+                >
+                  {t('cards.modal.cardSummary')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={contentTab === 'article'}
+                  className={`article-view-tab ${contentTab === 'article' ? 'active' : ''}`}
+                  onClick={() => setContentTab('article')}
+                >
+                  {t('cards.modal.originalArticle')}
+                </button>
+              </div>
+            ) : null}
+
+            {capture?.article_html && contentTab === 'article' ? (
               <ArticleReader
                 html={capture.article_html}
                 title={capture.title || card.title}
                 sourceUrl={capture.source_url || card.source_url}
-                defaultOpen={true}
+                truncated={Boolean(capture.article_truncated)}
               />
-            ) : null}
-
+            ) : (
+              <>
             {/* STAGE: INBOX */}
             {status === 'inbox' && (
               <>
@@ -1608,6 +1633,8 @@ export const CardModal: React.FC<CardModalProps> = ({
                 </div>
               </>
             )}
+              </>
+            )}
           </div>
 
           {/* Right Rail (Provenance, Siblings, References, Tags, Activity) */}
@@ -1802,17 +1829,6 @@ export const CardModal: React.FC<CardModalProps> = ({
                   <div style={{ fontSize: 12.5, color: 'var(--text-main)', maxHeight: 200, overflowY: 'auto', background: 'var(--surface-sunken)', padding: 10, borderRadius: 6, whiteSpace: 'pre-wrap' }}>
                     {capture.transcript}
                   </div>
-                </div>
-              )}
-
-              {capture?.article_html && (
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-dim)', marginBottom: 4 }}>{t('cards.modal.originalArticle')}</div>
-                  <div
-                    className="article-reader-content"
-                    style={{ maxHeight: 360, overflowY: 'auto', background: 'var(--surface-sunken)', padding: 12, borderRadius: 6 }}
-                    dangerouslySetInnerHTML={{ __html: capture.article_html }}
-                  />
                 </div>
               )}
 

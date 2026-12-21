@@ -356,6 +356,30 @@ func (s *Store) GetCardBySourceURL(ctx context.Context, url string) (port.Card, 
 	return s.GetCard(ctx, id)
 }
 
+// GetCardByCaptureID returns the oldest card linked to captureID or ErrNotFound.
+func (s *Store) GetCardByCaptureID(ctx context.Context, captureID int64) (port.Card, error) {
+	if captureID <= 0 {
+		return port.Card{}, port.ErrNotFound
+	}
+	var id int64
+	err := s.db.QueryRowContext(ctx,
+		"SELECT id FROM cards WHERE capture_id = ? ORDER BY id ASC LIMIT 1", captureID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return port.Card{}, port.ErrNotFound
+	}
+	if err != nil {
+		return port.Card{}, err
+	}
+	return s.GetCard(ctx, id)
+}
+
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, "\\", "\\\\")
+	s = strings.ReplaceAll(s, "%", "\\%")
+	s = strings.ReplaceAll(s, "_", "\\_")
+	return s
+}
+
 func (s *Store) cardTags(ctx context.Context, cardID int64) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT t.name FROM tags t JOIN cards_tags ct ON t.id = ct.tag_id WHERE ct.card_id = ? ORDER BY t.name`,
@@ -446,9 +470,9 @@ func (s *Store) ListCards(ctx context.Context, f port.CardFilter) ([]port.Card, 
 	}
 	if f.Query != "" {
 		ftsQ := sanitizeFTSQuery(f.Query)
-		likeQ := "%" + strings.ToLower(f.Query) + "%"
-		where = append(where, "(cards.id IN (SELECT rowid FROM cards_fts WHERE cards_fts MATCH ?) OR cards.source_url LIKE ? OR EXISTS (SELECT 1 FROM cards_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.card_id = cards.id AND LOWER(t.name) LIKE ?))")
-		args = append(args, ftsQ, likeQ, likeQ)
+		likeQ := "%" + escapeLike(strings.ToLower(f.Query)) + "%"
+		where = append(where, "(cards.id IN (SELECT rowid FROM cards_fts WHERE cards_fts MATCH ?) OR LOWER(cards.source_url) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM cards_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.card_id = cards.id AND LOWER(t.name) LIKE ? ESCAPE '\\') OR EXISTS (SELECT 1 FROM captures cap WHERE cap.id = cards.capture_id AND LOWER(cap.text) LIKE ? ESCAPE '\\'))")
+		args = append(args, ftsQ, likeQ, likeQ, likeQ)
 	}
 	if !f.Since.IsZero() {
 		where = append(where, "created_at >= ?")

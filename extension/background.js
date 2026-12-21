@@ -41,7 +41,7 @@ async function extractArticle(tabId) {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const items = await chrome.storage.local.get(['sparkkeep_url', 'sparkkeep_token']);
-  const serverUrl = items.sparkkeep_url;
+  const serverUrl = (items.sparkkeep_url || '').replace(/\/+$/, '');
   const token = items.sparkkeep_token;
 
   if (!serverUrl) {
@@ -55,14 +55,16 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   };
 
   if (info.menuItemId === 'sparkkeep-save-selection' && info.selectionText) {
-    payload.text = `Quote:\n"${info.selectionText}"`;
+    payload.text = `Quote:
+"${info.selectionText}"`;
   } else if (info.menuItemId === 'sparkkeep-save-link' && info.linkUrl) {
     payload.url = info.linkUrl;
     payload.title = info.selectionText || info.linkUrl;
   } else if (info.menuItemId === 'sparkkeep-save-page' && tab && tab.id) {
     const article = await extractArticle(tab.id);
-    if (article && article.html) {
+    if (article && article.html && !article.qualityWarning) {
       payload.article_html = article.html;
+      payload.article_truncated = Boolean(article.truncated);
       if (article.title) payload.title = article.title;
     }
   }

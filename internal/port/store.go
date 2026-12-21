@@ -51,6 +51,7 @@ type CardStore interface {
 	CreateCard(ctx context.Context, c Card) (Card, error)
 	GetCard(ctx context.Context, id int64) (Card, error)
 	GetCardBySourceURL(ctx context.Context, url string) (Card, error)
+	GetCardByCaptureID(ctx context.Context, captureID int64) (Card, error)
 	ListCards(ctx context.Context, f CardFilter) ([]Card, error)
 	UpdateCard(ctx context.Context, id int64, p CardPatch) (Card, error)
 	DeleteCard(ctx context.Context, id int64) error
@@ -69,6 +70,7 @@ type CaptureStore interface {
 	CreateCapture(ctx context.Context, c Capture) (Capture, error)
 	GetCapture(ctx context.Context, id int64) (Capture, error)
 	GetCaptureBySourceURL(ctx context.Context, url string) (Capture, error)
+	GetCaptureByNormalizedURL(ctx context.Context, url string) (Capture, error)
 	UpdateCapture(ctx context.Context, c Capture) (Capture, error)
 }
 

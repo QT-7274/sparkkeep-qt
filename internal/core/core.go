@@ -28,6 +28,7 @@ import (
 	"sparkkeep/internal/asr"
 	"sparkkeep/internal/capture"
 	"sparkkeep/internal/sanitizehtml"
+	"sparkkeep/internal/urlnorm"
 	"sparkkeep/internal/config"
 	"sparkkeep/internal/feed"
 	"sparkkeep/internal/joplin"
@@ -445,9 +446,18 @@ func (s *Service) CaptureShare(ctx context.Context, share capture.Share) ([]int6
 		}
 	}
 
-	if sourceURL != "" && s.Store != nil {
-		if capRec, err := s.Store.GetCaptureBySourceURL(ctx, sourceURL); err == nil {
-			if _, cardErr := s.Store.GetCardBySourceURL(ctx, sourceURL); cardErr == nil {
+	dupMode := strings.ToLower(strings.TrimSpace(share.DuplicateMode))
+	if sourceURL != "" && s.Store != nil && dupMode != "new" {
+		capRec, capErr := s.Store.GetCaptureByNormalizedURL(ctx, sourceURL)
+		if capErr != nil {
+			capRec, capErr = s.Store.GetCaptureBySourceURL(ctx, sourceURL)
+		}
+		if capErr == nil {
+			_, cardErr := s.Store.GetCardByCaptureID(ctx, capRec.ID)
+			if cardErr != nil {
+				_, cardErr = s.Store.GetCardBySourceURL(ctx, capRec.SourceURL)
+			}
+			if cardErr == nil {
 				if derr := s.handleDuplicate(ctx, capRec, share.Caption); derr != nil {
 					s.Logf("core: duplicate handle: %v", derr)
 				}
@@ -474,12 +484,13 @@ func (s *Service) CaptureShare(ctx context.Context, share capture.Share) ([]int6
 		capRow = *existingCap
 		capRow.Title = clipRunes(fetched.Title, 1000)
 		capRow.Description = clipRunes(fetched.Description, 5000)
-		capRow.Text = clipRunes(fetched.Text, 20000)
+		capRow.Text = clipRunes(fetched.Text, 50000)
 		capRow.Caption = clipRunes(fetched.Caption, 5000)
 		capRow.Transcript = clipRunes(fetched.Transcript, 50000)
 		capRow.ImageDigest = clipRunes(fetched.ImageDigest, 5000)
 		if fetched.ArticleHTML != "" {
 			capRow.ArticleHTML = fetched.ArticleHTML
+			capRow.ArticleTruncated = fetched.ArticleTruncated
 		}
 		capRow.Notes = fetched.Notes
 		if _, uerr := s.Store.UpdateCapture(ctx, capRow); uerr != nil {
@@ -587,17 +598,19 @@ func (s *Service) persistCapture(ctx context.Context, share capture.Share, fetch
 	}
 	sourceURL := strings.TrimSpace(share.URL)
 	capRecord := port.Capture{
-		Kind:          kind,
-		SourceURL:     sourceURL,
-		SourceChannel: share.SourceChannel,
-		Title:         clipRunes(fetched.Title, 1000),
-		Description:   clipRunes(fetched.Description, 5000),
-		Text:          clipRunes(fetched.Text, 20000),
-		Caption:       clipRunes(fetched.Caption, 5000),
-		Transcript:    clipRunes(fetched.Transcript, 50000),
-		ImageDigest:   clipRunes(fetched.ImageDigest, 5000),
-		ArticleHTML:   clipBytes(fetched.ArticleHTML, 500000),
-		Notes:         fetched.Notes,
+		Kind:             kind,
+		SourceURL:        sourceURL,
+		NormalizedURL:    urlnorm.Normalize(sourceURL),
+		SourceChannel:    share.SourceChannel,
+		Title:            clipRunes(fetched.Title, 1000),
+		Description:      clipRunes(fetched.Description, 5000),
+		Text:             clipRunes(fetched.Text, 50000),
+		Caption:          clipRunes(fetched.Caption, 5000),
+		Transcript:       clipRunes(fetched.Transcript, 50000),
+		ImageDigest:      clipRunes(fetched.ImageDigest, 5000),
+		ArticleHTML:      fetched.ArticleHTML,
+		ArticleTruncated: fetched.ArticleTruncated,
+		Notes:            fetched.Notes,
 	}
 	return s.Store.CreateCapture(ctx, capRecord)
 }
@@ -1681,16 +1694,18 @@ func (s *Service) failCard(ctx context.Context, fetched capture.Fetched, raw str
 			sourceURL = strings.TrimSpace(raw)
 		}
 		capRecord := port.Capture{
-			Kind:        fetched.Kind,
-			SourceURL:   sourceURL,
-			Title:       clipRunes(fetched.Title, 1000),
-			Description: clipRunes(fetched.Description, 5000),
-			Text:        clipRunes(fetched.Text, 20000),
-			Caption:     clipRunes(fetched.Caption, 5000),
-			Transcript:  clipRunes(fetched.Transcript, 50000),
-			ImageDigest: clipRunes(fetched.ImageDigest, 5000),
-			ArticleHTML: clipBytes(fetched.ArticleHTML, 500000),
-			Notes:       fetched.Notes,
+			Kind:             fetched.Kind,
+			SourceURL:        sourceURL,
+			NormalizedURL:    urlnorm.Normalize(sourceURL),
+			Title:            clipRunes(fetched.Title, 1000),
+			Description:      clipRunes(fetched.Description, 5000),
+			Text:             clipRunes(fetched.Text, 50000),
+			Caption:          clipRunes(fetched.Caption, 5000),
+			Transcript:       clipRunes(fetched.Transcript, 50000),
+			ImageDigest:      clipRunes(fetched.ImageDigest, 5000),
+			ArticleHTML:      fetched.ArticleHTML,
+			ArticleTruncated: fetched.ArticleTruncated,
+			Notes:            fetched.Notes,
 		}
 		if c, err := s.Store.CreateCapture(ctx, capRecord); err == nil {
 			capID = &c.ID
@@ -1722,15 +1737,16 @@ func (s *Service) fetchContent(share capture.Share) capture.Fetched {
 	var f capture.Fetched
 	clipped := strings.TrimSpace(share.ArticleHTML)
 	if clipped != "" {
-		clean := sanitizehtml.Sanitize(clipped)
+		clean, truncated := sanitizehtml.SanitizeAndTruncate(clipped, sanitizehtml.DefaultMaxBytes)
 		plain := sanitizehtml.PlainText(clean)
 		f = capture.Fetched{
-			Kind:        share.Kind,
-			URL:         share.URL,
-			Title:       strings.TrimSpace(share.Title),
-			Text:        plain,
-			Caption:     share.Caption,
-			ArticleHTML: clean,
+			Kind:             share.Kind,
+			URL:              share.URL,
+			Title:            strings.TrimSpace(share.Title),
+			Text:             plain,
+			Caption:          share.Caption,
+			ArticleHTML:      clean,
+			ArticleTruncated: truncated || share.ArticleTruncated,
 		}
 		if f.Title == "" {
 			// Fall back to lightweight metadata for title when the clipper omitted it.
@@ -2293,4 +2309,125 @@ func (s *Service) autoExportCard(ctx context.Context, cardID int64) {
 			}
 		}
 	}()
+}
+
+
+// CaptureLookupResult describes whether a URL has already been captured.
+type CaptureLookupResult struct {
+	Found      bool      `json:"found"`
+	CaptureID  int64     `json:"capture_id,omitempty"`
+	CardID     int64     `json:"card_id,omitempty"`
+	Title      string    `json:"title,omitempty"`
+	HasArticle bool      `json:"has_article"`
+	CreatedAt  time.Time `json:"created_at,omitempty"`
+}
+
+// LookupCaptureByURL checks if rawURL (after canonicalization) already exists.
+func (s *Service) LookupCaptureByURL(ctx context.Context, rawURL string) (CaptureLookupResult, error) {
+	if s.Store == nil {
+		return CaptureLookupResult{}, nil
+	}
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return CaptureLookupResult{}, nil
+	}
+	capRec, err := s.Store.GetCaptureByNormalizedURL(ctx, rawURL)
+	if err != nil {
+		if errors.Is(err, port.ErrNotFound) {
+			return CaptureLookupResult{Found: false}, nil
+		}
+		return CaptureLookupResult{}, err
+	}
+	res := CaptureLookupResult{
+		Found:      true,
+		CaptureID:  capRec.ID,
+		Title:      capRec.Title,
+		HasArticle: strings.TrimSpace(capRec.ArticleHTML) != "",
+		CreatedAt:  capRec.CreatedAt,
+	}
+	if card, cerr := s.Store.GetCardByCaptureID(ctx, capRec.ID); cerr == nil {
+		res.CardID = card.ID
+		if res.Title == "" {
+			res.Title = card.Title
+		}
+	} else if card, cerr := s.Store.GetCardBySourceURL(ctx, capRec.SourceURL); cerr == nil {
+		res.CardID = card.ID
+		if res.Title == "" {
+			res.Title = card.Title
+		}
+	}
+	return res, nil
+}
+
+// UpdateCaptureResult is returned by UpdateCaptureArticle.
+type UpdateCaptureResult struct {
+	CaptureID        int64
+	CardID           int64
+	ArticleTruncated bool
+}
+
+// UpdateCaptureArticle overwrites the stored article_html and plain text of an
+// existing capture matched by normalized URL while strictly preserving the
+// linked card's user notes, comments, status, horizon, and existing tags.
+// When reanalyze is requested (or omitted and the previous capture lacked an
+// article snapshot), it runs non-destructive ReanalyzeCard in place.
+func (s *Service) UpdateCaptureArticle(ctx context.Context, share capture.Share) (UpdateCaptureResult, error) {
+	if s.Store == nil {
+		return UpdateCaptureResult{}, errors.New("core: no store configured")
+	}
+	sourceURL := strings.TrimSpace(share.URL)
+	if sourceURL == "" {
+		return UpdateCaptureResult{}, port.ErrNotFound
+	}
+	capRec, err := s.Store.GetCaptureByNormalizedURL(ctx, sourceURL)
+	if err != nil {
+		return UpdateCaptureResult{}, err
+	}
+
+	hadArticle := strings.TrimSpace(capRec.ArticleHTML) != ""
+	cleanHTML, truncated := sanitizehtml.SanitizeAndTruncate(share.ArticleHTML, sanitizehtml.DefaultMaxBytes)
+	isTruncated := truncated || share.ArticleTruncated
+	plain := sanitizehtml.PlainText(cleanHTML)
+
+	if cleanHTML != "" {
+		capRec.ArticleHTML = cleanHTML
+		capRec.ArticleTruncated = isTruncated
+	}
+	if plain != "" {
+		capRec.Text = clipRunes(plain, 50000)
+	}
+	if strings.TrimSpace(capRec.Title) == "" && strings.TrimSpace(share.Title) != "" {
+		capRec.Title = clipRunes(strings.TrimSpace(share.Title), 1000)
+	}
+	if capRec.NormalizedURL == "" {
+		capRec.NormalizedURL = urlnorm.Normalize(capRec.SourceURL)
+	}
+
+	updatedCap, err := s.Store.UpdateCapture(ctx, capRec)
+	if err != nil {
+		return UpdateCaptureResult{}, err
+	}
+
+	var cardID int64
+	if card, cerr := s.Store.GetCardByCaptureID(ctx, updatedCap.ID); cerr == nil {
+		cardID = card.ID
+	} else if card, cerr := s.Store.GetCardBySourceURL(ctx, updatedCap.SourceURL); cerr == nil {
+		cardID = card.ID
+	}
+
+	shouldReanalyze := !hadArticle
+	if share.Reanalyze != nil {
+		shouldReanalyze = *share.Reanalyze
+	}
+	if shouldReanalyze && cardID > 0 {
+		if _, rerr := s.ReanalyzeCard(ctx, cardID); rerr != nil {
+			s.Logf("core: reanalyze updated capture card %d: %v", cardID, rerr)
+		}
+	}
+
+	return UpdateCaptureResult{
+		CaptureID:        updatedCap.ID,
+		CardID:           cardID,
+		ArticleTruncated: updatedCap.ArticleTruncated,
+	}, nil
 }

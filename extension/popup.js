@@ -1,196 +1,302 @@
-// Sparkkeep Web Clipper Popup Controller
+// Sparkkeep Web Clipper - Popup Controller
 
 document.addEventListener('DOMContentLoaded', async () => {
   const elements = {
-    connectionStatus: document.getElementById('connection-status'),
-    toggleSettingsBtn: document.getElementById('toggle-settings-btn'),
     captureView: document.getElementById('capture-view'),
     settingsView: document.getElementById('settings-view'),
+    toggleSettingsBtn: document.getElementById('toggle-settings-btn'),
+    connectionStatus: document.getElementById('connection-status'),
+
+    // Capture Form
     pageTitle: document.getElementById('page-title'),
     pageUrl: document.getElementById('page-url'),
-    selectionBox: document.getElementById('selection-box'),
-    selectionText: document.getElementById('selection-text'),
+    duplicateBanner: document.getElementById('duplicate-banner'),
+    duplicateDetail: document.getElementById('duplicate-detail'),
+    reanalyzeRow: document.getElementById('reanalyze-row'),
+    reanalyzeCheckbox: document.getElementById('reanalyze-checkbox'),
+    qualityWarning: document.getElementById('quality-warning'),
+    fallbackSelectionBtn: document.getElementById('fallback-selection-btn'),
+    fallbackUrlBtn: document.getElementById('fallback-url-btn'),
     articlePreview: document.getElementById('article-preview'),
     articleWordcount: document.getElementById('article-wordcount'),
+    articleTruncatedNote: document.getElementById('article-truncated-note'),
     articleExcerpt: document.getElementById('article-excerpt'),
     includeArticle: document.getElementById('include-article'),
+    selectionBox: document.getElementById('selection-box'),
+    selectionText: document.getElementById('selection-text'),
     captureForm: document.getElementById('capture-form'),
     cardHorizon: document.getElementById('card-horizon'),
     cardTags: document.getElementById('card-tags'),
     cardNote: document.getElementById('card-note'),
     submitBtn: document.getElementById('submit-capture-btn'),
+    submitBtnLabel: document.getElementById('submit-btn-label'),
+
+    // Settings Form
     serverUrlInput: document.getElementById('server-url'),
     serverTokenInput: document.getElementById('server-token'),
     testConnBtn: document.getElementById('test-connection-btn'),
     saveSettingsBtn: document.getElementById('save-settings-btn'),
+
+    // Toast
     toastBanner: document.getElementById('toast-banner'),
   };
 
   let activeTab = null;
-  let selectedText = '';
+  let currentSelection = '';
   let articleClip = null;
+  let duplicateInfo = null;
 
-  const showToast = (message, type = 'success') => {
-    elements.toastBanner.textContent = message;
+  function showToast(msg, type = 'success') {
+    elements.toastBanner.textContent = msg;
     elements.toastBanner.className = `toast-banner ${type}`;
     elements.toastBanner.classList.remove('hidden');
     setTimeout(() => {
       elements.toastBanner.classList.add('hidden');
-    }, 3500);
-  };
+    }, 3600);
+  }
 
-  const getConfig = async () => {
+  function getSelectedDuplicateMode() {
+    if (!duplicateInfo || !duplicateInfo.found) return 'auto';
+    const checked = document.querySelector('input[name="duplicate-mode"]:checked');
+    return checked ? checked.value : 'update';
+  }
+
+  function updateSubmitLabel() {
+    if (duplicateInfo && duplicateInfo.found && getSelectedDuplicateMode() === 'update') {
+      elements.submitBtnLabel.textContent = '更新已有正文 · Update Article';
+      elements.reanalyzeRow.classList.remove('hidden');
+    } else if (duplicateInfo && duplicateInfo.found && getSelectedDuplicateMode() === 'new') {
+      elements.submitBtnLabel.textContent = '另存为新条目 · Save as New';
+      elements.reanalyzeRow.classList.add('hidden');
+    } else {
+      elements.submitBtnLabel.textContent = 'Capture Spark';
+    }
+  }
+
+  async function getConfig() {
     return new Promise((resolve) => {
-      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['sparkkeep_url', 'sparkkeep_token'], (items) => {
-          resolve({
-            serverUrl: items.sparkkeep_url || '',
-            serverToken: items.sparkkeep_token || '',
-          });
-        });
-      } else {
+      chrome.storage.local.get(['sparkkeep_url', 'sparkkeep_token'], (items) => {
         resolve({
-          serverUrl: localStorage.getItem('sparkkeep_url') || '',
-          serverToken: localStorage.getItem('sparkkeep_token') || '',
+          serverUrl: (items.sparkkeep_url || '').replace(/\/+$/, ''),
+          token: items.sparkkeep_token || '',
         });
-      }
+      });
     });
-  };
+  }
 
-  const saveConfig = async (url, token) => {
-    const cleanUrl = url.trim().replace(/\/+$/, '');
+  async function saveConfig(serverUrl, token) {
     return new Promise((resolve) => {
-      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set(
-          { sparkkeep_url: cleanUrl, sparkkeep_token: token.trim() },
-          () => resolve(true)
-        );
-      } else {
-        localStorage.setItem('sparkkeep_url', cleanUrl);
-        localStorage.setItem('sparkkeep_token', token.trim());
-        resolve(true);
-      }
+      chrome.storage.local.set({
+        sparkkeep_url: serverUrl.trim().replace(/\/+$/, ''),
+        sparkkeep_token: token.trim(),
+      }, resolve);
     });
-  };
+  }
 
-  const apiFetch = async (url, options = {}) => {
-    const headers = { ...(options.headers || {}) };
-    return fetch(url, {
-      ...options,
-      headers,
-      credentials: 'include', // send sk_gate cookie when calling spark.qblog.top
-    });
-  };
+  function buildHeaders(token, json = false) {
+    const headers = {};
+    if (json) headers['Content-Type'] = 'application/json';
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    return headers;
+  }
 
-  const checkConnection = async (url, token) => {
-    if (!url) {
-      elements.connectionStatus.textContent = 'Not Paired';
-      elements.connectionStatus.className = 'status-pill disconnected';
-      return false;
-    }
-
+  async function parseJsonSafe(res) {
     try {
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const res = await apiFetch(`${url}/api/v1/health`, { method: 'GET', headers });
-      if (res.ok) {
-        const host = new URL(url).hostname;
-        elements.connectionStatus.textContent = host;
-        elements.connectionStatus.className = 'status-pill connected';
-        return true;
-      }
-      if (res.status === 401 || res.status === 403) {
-        const body = await res.json().catch(() => ({}));
-        if (body && body.error === 'gate_password_required') {
-          elements.connectionStatus.textContent = 'Gate locked';
-          elements.connectionStatus.className = 'status-pill disconnected';
-          return false;
-        }
-      }
+      return await res.json();
     } catch {
-      // Fallback ping
-    }
-
-    elements.connectionStatus.textContent = 'Offline';
-    elements.connectionStatus.className = 'status-pill disconnected';
-    return false;
-  };
-
-  const extractArticleFromTab = async (tabId) => {
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ['extractor.js'],
-      });
-      const results = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: () => (typeof window.__sparkkeepExtractArticle === 'function'
-          ? window.__sparkkeepExtractArticle()
-          : null),
-      });
-      return results && results[0] ? results[0].result : null;
-    } catch (err) {
-      console.warn('article extract failed', err);
       return null;
     }
-  };
+  }
 
-  const loadTabInfo = async () => {
-    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.query) {
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tabs && tabs[0]) {
-        activeTab = tabs[0];
-        elements.pageTitle.textContent = activeTab.title || 'Untitled Page';
-        elements.pageUrl.textContent = activeTab.url || '';
+  function classifyApiError(res, body) {
+    if (res.status === 401) {
+      if (body && body.error === 'gate_password_required') {
+        return {
+          kind: 'gate',
+          pill: 'Gate Locked',
+          message: '站点门禁未解锁：请先在当前浏览器访问并解锁 SparkKeep 站点。',
+        };
+      }
+      return {
+        kind: 'token',
+        pill: 'Invalid Token',
+        message: 'Token 无效：请在设置中检查或重新配对 Master Token。',
+      };
+    }
+    return {
+      kind: 'http',
+      pill: `HTTP ${res.status}`,
+      message: (body && body.error) || `Server returned HTTP ${res.status}`,
+    };
+  }
 
+  function setStatusPill(text, connected) {
+    elements.connectionStatus.textContent = text;
+    elements.connectionStatus.className = `status-pill ${connected ? 'connected' : 'disconnected'}`;
+  }
+
+  async function checkConnection(serverUrl, token) {
+    if (!serverUrl) {
+      setStatusPill('Unconfigured', false);
+      return { ok: false, kind: 'unconfigured', message: 'Please enter a server URL' };
+    }
+    try {
+      const res = await fetch(`${serverUrl}/api/v1/auth/check`, {
+        method: 'GET',
+        headers: buildHeaders(token, false),
+        credentials: 'include',
+      });
+      if (res.ok) {
+        setStatusPill('Connected', true);
+        return { ok: true, kind: 'ok', message: 'Successfully connected to Sparkkeep!' };
+      }
+      const body = await parseJsonSafe(res);
+      const err = classifyApiError(res, body);
+      setStatusPill(err.pill, false);
+      return { ok: false, ...err };
+    } catch {
+      setStatusPill('Offline', false);
+      return {
+        ok: false,
+        kind: 'network',
+        message: '无法连接服务器：请检查 Server URL 与服务是否已启动。',
+      };
+    }
+  }
+
+  async function lookupDuplicate(serverUrl, token, pageUrl) {
+    if (!serverUrl || !pageUrl || !/^https?:\/\//i.test(pageUrl)) return;
+    try {
+      const res = await fetch(`${serverUrl}/api/v1/captures/lookup?url=${encodeURIComponent(pageUrl)}`, {
+        method: 'GET',
+        headers: buildHeaders(token, false),
+        credentials: 'include',
+      });
+      if (!res.ok) return;
+      const body = await parseJsonSafe(res);
+      if (body && body.ok && body.found) {
+        duplicateInfo = body;
+        const statusText = body.has_article ? '已有正文快照' : '当前仅存链接（无正文）';
+        elements.duplicateDetail.textContent = `《${body.title || pageUrl}》 · ${statusText}`;
+        elements.reanalyzeCheckbox.checked = !body.has_article;
+        elements.duplicateBanner.classList.remove('hidden');
+        updateSubmitLabel();
+      }
+    } catch {
+      // Non-fatal lookup failure
+    }
+  }
+
+  document.querySelectorAll('input[name="duplicate-mode"]').forEach((radio) => {
+    radio.addEventListener('change', updateSubmitLabel);
+  });
+
+  // Load config & active tab
+  const config = await getConfig();
+  elements.serverUrlInput.value = config.serverUrl;
+  elements.serverTokenInput.value = config.token;
+
+  let connResult = { ok: false };
+  if (!config.serverUrl) {
+    elements.captureView.classList.add('hidden');
+    elements.settingsView.classList.remove('hidden');
+    setStatusPill('Setup Needed', false);
+  } else {
+    connResult = await checkConnection(config.serverUrl, config.token);
+  }
+
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tabs && tabs.length > 0) {
+      activeTab = tabs[0];
+      elements.pageTitle.textContent = activeTab.title || 'Untitled Page';
+      elements.pageUrl.textContent = activeTab.url || '';
+
+      if (connResult.ok && activeTab.url) {
+        lookupDuplicate(config.serverUrl, config.token, activeTab.url);
+      }
+
+      if (activeTab.id && activeTab.url && /^https?:\/\//i.test(activeTab.url)) {
         try {
-          const results = await chrome.scripting.executeScript({
+          await chrome.scripting.executeScript({
             target: { tabId: activeTab.id },
-            func: () => window.getSelection().toString(),
+            files: ['extractor.js'],
           });
-          if (results && results[0] && results[0].result) {
-            selectedText = results[0].result.trim();
-            if (selectedText.length > 0) {
-              elements.selectionText.textContent = selectedText;
+          const res = await chrome.scripting.executeScript({
+            target: { tabId: activeTab.id },
+            func: () => (typeof window.__sparkkeepExtractArticle === 'function'
+              ? window.__sparkkeepExtractArticle()
+              : null),
+          });
+          if (res && res[0] && res[0].result) {
+            articleClip = res[0].result;
+            if (articleClip.title) {
+              elements.pageTitle.textContent = articleClip.title;
+            }
+            if (articleClip.selectedText) {
+              currentSelection = articleClip.selectedText;
+              elements.selectionText.textContent = currentSelection;
               elements.selectionBox.classList.remove('hidden');
+            }
+            if (articleClip.qualityWarning) {
+              elements.qualityWarning.classList.remove('hidden');
+              if (currentSelection) {
+                elements.fallbackSelectionBtn.classList.remove('hidden');
+              }
+            }
+            if (articleClip.html && articleClip.charCount > 0) {
+              elements.articleWordcount.textContent =
+                `${articleClip.charCount.toLocaleString()} 字 · ${articleClip.imageCount || 0} 张图`;
+              elements.articleExcerpt.textContent = (articleClip.text || '').slice(0, 180);
+              if (articleClip.truncated) {
+                elements.articleTruncatedNote.classList.remove('hidden');
+              }
+              elements.articlePreview.classList.remove('hidden');
+            } else {
+              elements.includeArticle.checked = false;
             }
           }
         } catch {
-          // Restricted tabs
-        }
-
-        articleClip = await extractArticleFromTab(activeTab.id);
-        if (articleClip && articleClip.html && articleClip.wordCount > 40) {
-          elements.articleWordcount.textContent = `${articleClip.wordCount} words`;
-          elements.articleExcerpt.textContent = articleClip.excerpt || articleClip.text.slice(0, 240);
-          elements.articlePreview.classList.remove('hidden');
-          if (articleClip.title) {
-            elements.pageTitle.textContent = articleClip.title;
-          }
-        } else {
-          elements.articlePreview.classList.add('hidden');
-          if (articleClip && articleClip.wordCount) {
-            elements.articleWordcount.textContent = `${articleClip.wordCount} words (short)`;
-            elements.articleExcerpt.textContent = articleClip.excerpt || 'Page looks short; body will still be sent if enabled.';
-            elements.articlePreview.classList.remove('hidden');
-          }
+          elements.qualityWarning.classList.remove('hidden');
+          elements.includeArticle.checked = false;
         }
       }
-    } else {
-      elements.pageTitle.textContent = 'Development Mock Page';
-      elements.pageUrl.textContent = 'http://localhost:8080/demo';
     }
-  };
+  } catch (err) {
+    console.error('Failed to query active tab:', err);
+    elements.pageTitle.textContent = 'Unable to read active tab';
+  }
+
+  // Fallback action buttons when qualityWarning triggers
+  elements.fallbackSelectionBtn.addEventListener('click', () => {
+    if (currentSelection) {
+      elements.includeArticle.checked = false;
+      if (!elements.cardNote.value.includes(currentSelection)) {
+        elements.cardNote.value = elements.cardNote.value
+          ? `${elements.cardNote.value}
+
+"${currentSelection}"`
+          : `"${currentSelection}"`;
+      }
+      elements.qualityWarning.classList.add('hidden');
+      showToast('已切换为保存选中文本', 'success');
+    }
+  });
+
+  elements.fallbackUrlBtn.addEventListener('click', () => {
+    elements.includeArticle.checked = false;
+    elements.qualityWarning.classList.add('hidden');
+    showToast('已切换为仅存链接与摘要', 'success');
+  });
 
   elements.toggleSettingsBtn.addEventListener('click', () => {
-    const isShowingSettings = !elements.settingsView.classList.contains('hidden');
-    if (isShowingSettings) {
-      elements.settingsView.classList.add('hidden');
-      elements.captureView.classList.remove('hidden');
-    } else {
+    const isSettingsHidden = elements.settingsView.classList.contains('hidden');
+    if (isSettingsHidden) {
       elements.captureView.classList.add('hidden');
       elements.settingsView.classList.remove('hidden');
+    } else {
+      elements.settingsView.classList.add('hidden');
+      elements.captureView.classList.remove('hidden');
     }
   });
 
@@ -204,14 +310,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     elements.testConnBtn.textContent = 'Testing...';
-    const isOnline = await checkConnection(url, token);
+    const result = await checkConnection(url, token);
     elements.testConnBtn.textContent = 'Test Connection';
-
-    if (isOnline) {
-      showToast('Successfully connected to Sparkkeep!', 'success');
-    } else {
-      showToast('Could not reach instance. Unlock edge gate in this browser if needed.', 'error');
-    }
+    showToast(result.message, result.ok ? 'success' : 'error');
   });
 
   elements.saveSettingsBtn.addEventListener('click', async () => {
@@ -219,20 +320,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     const token = elements.serverTokenInput.value.trim();
 
     await saveConfig(url, token);
-    await checkConnection(url, token);
-    showToast('Settings saved successfully!');
+    const result = await checkConnection(url, token);
+    showToast(result.ok ? 'Settings saved & connected!' : `Saved, but: ${result.message}`, result.ok ? 'success' : 'error');
 
-    setTimeout(() => {
-      elements.settingsView.classList.add('hidden');
-      elements.captureView.classList.remove('hidden');
-    }, 600);
+    if (result.ok) {
+      if (activeTab && activeTab.url) {
+        lookupDuplicate(url.replace(/\/+$/, ''), token, activeTab.url);
+      }
+      setTimeout(() => {
+        elements.settingsView.classList.add('hidden');
+        elements.captureView.classList.remove('hidden');
+      }, 600);
+    }
   });
 
   elements.captureForm.addEventListener('submit', async (e) => {
     e.preventDefault();
 
-    const config = await getConfig();
-    if (!config.serverUrl) {
+    const cfg = await getConfig();
+    if (!cfg.serverUrl) {
       showToast('Please configure your Sparkkeep Server URL first', 'error');
       elements.captureView.classList.add('hidden');
       elements.settingsView.classList.remove('hidden');
@@ -248,85 +354,74 @@ document.addEventListener('DOMContentLoaded', async () => {
       .filter(Boolean);
     const note = elements.cardNote.value.trim();
     const includeArticle = elements.includeArticle ? elements.includeArticle.checked : true;
+    const duplicateMode = getSelectedDuplicateMode();
 
-    let fullText = selectedText ? `Quote:\n"${selectedText}"\n\n` : '';
-    if (note) fullText += `Note: ${note}\n`;
+    let combinedNote = note;
+    if (currentSelection && !combinedNote.includes(currentSelection)) {
+      combinedNote = combinedNote
+        ? `${combinedNote}
+
+Quote:
+"${currentSelection}"`
+        : `Quote:
+"${currentSelection}"`;
+    }
 
     const payload = {
-      url: url,
-      title: title,
-      text: fullText.trim() || undefined,
-      horizon: horizon,
-      tags: tags.length > 0 ? tags : undefined,
+      url,
+      title,
+      caption: combinedNote,
+      horizon,
+      tags,
+      duplicate_mode: duplicateMode,
     };
+
+    if (duplicateMode === 'update') {
+      payload.reanalyze = Boolean(elements.reanalyzeCheckbox.checked);
+    }
 
     if (includeArticle && articleClip && articleClip.html) {
       payload.article_html = articleClip.html;
-      if (articleClip.byline) {
-        payload.caption = [payload.text, `Byline: ${articleClip.byline}`].filter(Boolean).join('\n');
-      }
+      payload.article_truncated = Boolean(articleClip.truncated);
     }
 
     elements.submitBtn.disabled = true;
-    elements.submitBtn.innerHTML = '<span>Saving Spark...</span>';
+    const prevLabel = elements.submitBtnLabel.textContent;
+    elements.submitBtnLabel.textContent = 'Saving...';
 
     try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (config.serverToken) {
-        headers['Authorization'] = `Bearer ${config.serverToken}`;
-      }
-
-      const res = await apiFetch(`${config.serverUrl}/api/v1/capture`, {
+      const res = await fetch(`${cfg.serverUrl}/api/v1/capture`, {
         method: 'POST',
-        headers: headers,
+        headers: buildHeaders(cfg.token, true),
+        credentials: 'include',
         body: JSON.stringify(payload),
       });
 
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (data.discarded) {
-          showToast(`Filtered as noise: ${data.reason || 'discarded'}`, 'error');
-          elements.submitBtn.disabled = false;
-          elements.submitBtn.innerHTML = '<span>Capture Spark</span><span class="btn-kbd">↵ Enter</span>';
-          return;
-        }
-        elements.submitBtn.innerHTML = '<span>✓ Captured!</span>';
-        elements.submitBtn.style.background = 'var(--accent-emerald)';
-        const extra = includeArticle && articleClip && articleClip.wordCount
-          ? ` (${articleClip.wordCount} words)`
-          : '';
-        showToast(`Spark captured into your inbox!${extra}`);
-        setTimeout(() => {
-          if (typeof window !== 'undefined' && window.close) {
-            window.close();
-          }
-        }, 1200);
+      const body = await parseJsonSafe(res);
+      if (res.ok && body && body.ok) {
+        const msg = body.updated
+          ? '已更新正文快照！（已保留原备注与标签）'
+          : (body.article_truncated ? '已保存（正文过长已安全截断）' : 'Spark captured!');
+        showToast(msg, 'success');
+        setTimeout(() => window.close(), 1100);
       } else {
-        const data = await res.json().catch(() => ({}));
-        if (data && data.error === 'gate_password_required') {
-          showToast('Edge gate locked. Open spark.qblog.top and unlock in this browser first.', 'error');
-        } else {
-          showToast(`Capture failed: ${data.error || 'HTTP ' + res.status}`, 'error');
-        }
+        const err = classifyApiError(res, body);
+        showToast(err.message, 'error');
         elements.submitBtn.disabled = false;
-        elements.submitBtn.innerHTML = '<span>Capture Spark</span><span class="btn-kbd">↵ Enter</span>';
+        elements.submitBtnLabel.textContent = prevLabel;
       }
-    } catch (err) {
-      showToast(`Network error: ${err.message}`, 'error');
+    } catch {
+      showToast('无法连接服务器：请检查网络或 Server URL。', 'error');
       elements.submitBtn.disabled = false;
-      elements.submitBtn.innerHTML = '<span>Capture Spark</span><span class="btn-kbd">↵ Enter</span>';
+      elements.submitBtnLabel.textContent = prevLabel;
     }
   });
 
-  const initialConfig = await getConfig();
-  elements.serverUrlInput.value = initialConfig.serverUrl;
-  elements.serverTokenInput.value = initialConfig.serverToken;
-
-  const isConnected = await checkConnection(initialConfig.serverUrl, initialConfig.serverToken);
-  if (!isConnected && !initialConfig.serverUrl) {
-    elements.captureView.classList.add('hidden');
-    elements.settingsView.classList.remove('hidden');
-  }
-
-  await loadTabInfo();
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      if (!elements.captureView.classList.contains('hidden')) {
+        elements.captureForm.requestSubmit();
+      }
+    }
+  });
 });
