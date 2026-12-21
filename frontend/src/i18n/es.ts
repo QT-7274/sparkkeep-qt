@@ -1428,6 +1428,7 @@ export const es = {
       provenance: 'Procedencia de la fuente',
       openSource: 'Abrir la fuente original',
       viewCaptured: 'Ver el contenido capturado',
+      originalArticle: 'Artículo original',
       fromSameSource: 'De la misma fuente ({{count}})',
       singleIdea: 'Una sola idea de esta fuente.',
       mergeTitle: 'Fusionar en la tarjeta actual',

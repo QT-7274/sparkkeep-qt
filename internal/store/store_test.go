@@ -32,8 +32,8 @@ func TestMigrate(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("schema_version: %v", err)
 	}
-	if version != 22 {
-		t.Fatalf("version = %d, want 22", version)
+	if version != 23 {
+		t.Fatalf("version = %d, want 23", version)
 	}
 	if _, err := s.db.Exec(`SELECT 1 FROM cards LIMIT 1`); err != nil {
 		t.Fatalf("cards table: %v", err)
@@ -1211,8 +1211,8 @@ func TestMigrationBackfill(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("schema_version: %v", err)
 	}
-	if version != 22 {
-		t.Fatalf("version = %d, want 22", version)
+	if version != 23 {
+		t.Fatalf("version = %d, want 23", version)
 	}
 
 	// Verify backfilled captures exist
@@ -1324,8 +1324,8 @@ func TestTriageBriefMigration(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("schema_version: %v", err)
 	}
-	if version != 22 {
-		t.Fatalf("version = %d, want 22", version)
+	if version != 23 {
+		t.Fatalf("version = %d, want 23", version)
 	}
 
 	// 4. Verify the seeded legacy card backfilled tldr and why_care
@@ -2630,8 +2630,8 @@ func TestCardsFTSMigrationPopulate(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("schema_version: %v", err)
 	}
-	if version != 22 {
-		t.Fatalf("version = %d, want 22", version)
+	if version != 23 {
+		t.Fatalf("version = %d, want 23", version)
 	}
 
 	// 4. Verify the pre-migration legacy card was backfilled into cards_fts
@@ -2649,5 +2649,35 @@ func TestCardsFTSMigrationPopulate(t *testing.T) {
 	}
 	if len(actionCards) != 1 || actionCards[0].ID != legacyCardID {
 		t.Fatalf("ListCards LegacyActionItem: got %d cards, want 1 with ID %d", len(actionCards), legacyCardID)
+	}
+}
+
+func TestCaptureArticleHTMLRoundTrip(t *testing.T) {
+	s, ctx := newTestStore(t)
+	clean := "<h2>Title</h2><p>Body</p>"
+	created, err := s.CreateCapture(ctx, port.Capture{
+		Kind:        "link",
+		SourceURL:   "https://example.com/clip",
+		Title:       "Clipped",
+		ArticleHTML: clean,
+		Text:        "Body",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetCapture(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ArticleHTML != clean {
+		t.Fatalf("article_html round-trip: got %q want %q", got.ArticleHTML, clean)
+	}
+	got.ArticleHTML = "<p>Updated</p>"
+	updated, err := s.UpdateCapture(ctx, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ArticleHTML != "<p>Updated</p>" {
+		t.Fatalf("update article_html: %q", updated.ArticleHTML)
 	}
 }

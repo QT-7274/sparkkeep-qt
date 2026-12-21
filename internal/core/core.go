@@ -27,6 +27,7 @@ import (
 	"sparkkeep/internal/analyze"
 	"sparkkeep/internal/asr"
 	"sparkkeep/internal/capture"
+	"sparkkeep/internal/sanitizehtml"
 	"sparkkeep/internal/config"
 	"sparkkeep/internal/feed"
 	"sparkkeep/internal/joplin"
@@ -477,6 +478,9 @@ func (s *Service) CaptureShare(ctx context.Context, share capture.Share) ([]int6
 		capRow.Caption = clipRunes(fetched.Caption, 5000)
 		capRow.Transcript = clipRunes(fetched.Transcript, 50000)
 		capRow.ImageDigest = clipRunes(fetched.ImageDigest, 5000)
+		if fetched.ArticleHTML != "" {
+			capRow.ArticleHTML = fetched.ArticleHTML
+		}
 		capRow.Notes = fetched.Notes
 		if _, uerr := s.Store.UpdateCapture(ctx, capRow); uerr != nil {
 			s.Logf("core: update existing capture %d: %v", capRow.ID, uerr)
@@ -592,6 +596,7 @@ func (s *Service) persistCapture(ctx context.Context, share capture.Share, fetch
 		Caption:       clipRunes(fetched.Caption, 5000),
 		Transcript:    clipRunes(fetched.Transcript, 50000),
 		ImageDigest:   clipRunes(fetched.ImageDigest, 5000),
+		ArticleHTML:   clipBytes(fetched.ArticleHTML, 500000),
 		Notes:         fetched.Notes,
 	}
 	return s.Store.CreateCapture(ctx, capRecord)
@@ -1533,6 +1538,13 @@ func (s *Service) extractAudio(ctx context.Context, in capture.File) (capture.Fi
 	return capture.File{Name: "audio.wav", Mime: "audio/wav", Data: wav}, nil
 }
 
+func clipBytes(s string, n int) string {
+	if n <= 0 || len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
 func clipRunes(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
@@ -1677,6 +1689,7 @@ func (s *Service) failCard(ctx context.Context, fetched capture.Fetched, raw str
 			Caption:     clipRunes(fetched.Caption, 5000),
 			Transcript:  clipRunes(fetched.Transcript, 50000),
 			ImageDigest: clipRunes(fetched.ImageDigest, 5000),
+			ArticleHTML: clipBytes(fetched.ArticleHTML, 500000),
 			Notes:       fetched.Notes,
 		}
 		if c, err := s.Store.CreateCapture(ctx, capRecord); err == nil {
@@ -1707,6 +1720,30 @@ func (s *Service) failCard(ctx context.Context, fetched capture.Fetched, raw str
 // go straight through Fetch (which returns just the caption).
 func (s *Service) fetchContent(share capture.Share) capture.Fetched {
 	var f capture.Fetched
+	clipped := strings.TrimSpace(share.ArticleHTML)
+	if clipped != "" {
+		clean := sanitizehtml.Sanitize(clipped)
+		plain := sanitizehtml.PlainText(clean)
+		f = capture.Fetched{
+			Kind:        share.Kind,
+			URL:         share.URL,
+			Title:       strings.TrimSpace(share.Title),
+			Text:        plain,
+			Caption:     share.Caption,
+			ArticleHTML: clean,
+		}
+		if f.Title == "" {
+			// Fall back to lightweight metadata for title when the clipper omitted it.
+			meta := s.Fetcher.MediaMeta(share)
+			if meta.Title != "" {
+				f.Title = meta.Title
+			}
+			if meta.Description != "" {
+				f.Description = meta.Description
+			}
+		}
+		return f
+	}
 	switch share.Kind {
 	case capture.KindLink:
 		f = s.Fetcher.MediaMeta(share)
@@ -1720,6 +1757,9 @@ func (s *Service) fetchContent(share capture.Share) capture.Fetched {
 	}
 	if f.Caption == "" {
 		f.Caption = share.Caption
+	}
+	if share.Title != "" && f.Title == "" {
+		f.Title = share.Title
 	}
 	return f
 }

@@ -1412,6 +1412,7 @@ export const ro = {
       provenance: 'Proveniența sursei',
       openSource: 'Deschide sursa originală',
       viewCaptured: 'Vezi conținutul capturat',
+      originalArticle: 'Articol original',
       fromSameSource: 'Din aceeași sursă ({{count}})',
       singleIdea: 'O singură idee din această sursă.',
       mergeTitle: 'Fuzionează în cardul curent',

@@ -10,6 +10,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     pageUrl: document.getElementById('page-url'),
     selectionBox: document.getElementById('selection-box'),
     selectionText: document.getElementById('selection-text'),
+    articlePreview: document.getElementById('article-preview'),
+    articleWordcount: document.getElementById('article-wordcount'),
+    articleExcerpt: document.getElementById('article-excerpt'),
+    includeArticle: document.getElementById('include-article'),
     captureForm: document.getElementById('capture-form'),
     cardHorizon: document.getElementById('card-horizon'),
     cardTags: document.getElementById('card-tags'),
@@ -24,6 +28,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let activeTab = null;
   let selectedText = '';
+  let articleClip = null;
 
   const showToast = (message, type = 'success') => {
     elements.toastBanner.textContent = message;
@@ -31,10 +36,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     elements.toastBanner.classList.remove('hidden');
     setTimeout(() => {
       elements.toastBanner.classList.add('hidden');
-    }, 3000);
+    }, 3500);
   };
 
-  // 1. Load Stored Configuration
   const getConfig = async () => {
     return new Promise((resolve) => {
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
@@ -54,7 +58,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const saveConfig = async (url, token) => {
-    // Normalize URL: remove trailing slash
     const cleanUrl = url.trim().replace(/\/+$/, '');
     return new Promise((resolve) => {
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
@@ -70,7 +73,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   };
 
-  // 2. Check Connection State
+  const apiFetch = async (url, options = {}) => {
+    const headers = { ...(options.headers || {}) };
+    return fetch(url, {
+      ...options,
+      headers,
+      credentials: 'include', // send sk_gate cookie when calling spark.qblog.top
+    });
+  };
+
   const checkConnection = async (url, token) => {
     if (!url) {
       elements.connectionStatus.textContent = 'Not Paired';
@@ -82,12 +93,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       const headers = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch(`${url}/api/v1/health`, { method: 'GET', headers });
+      const res = await apiFetch(`${url}/api/v1/health`, { method: 'GET', headers });
       if (res.ok) {
         const host = new URL(url).hostname;
         elements.connectionStatus.textContent = host;
         elements.connectionStatus.className = 'status-pill connected';
         return true;
+      }
+      if (res.status === 401 || res.status === 403) {
+        const body = await res.json().catch(() => ({}));
+        if (body && body.error === 'gate_password_required') {
+          elements.connectionStatus.textContent = 'Gate locked';
+          elements.connectionStatus.className = 'status-pill disconnected';
+          return false;
+        }
       }
     } catch {
       // Fallback ping
@@ -98,7 +117,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     return false;
   };
 
-  // 3. Inspect Active Tab & Selection
+  const extractArticleFromTab = async (tabId) => {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['extractor.js'],
+      });
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => (typeof window.__sparkkeepExtractArticle === 'function'
+          ? window.__sparkkeepExtractArticle()
+          : null),
+      });
+      return results && results[0] ? results[0].result : null;
+    } catch (err) {
+      console.warn('article extract failed', err);
+      return null;
+    }
+  };
+
   const loadTabInfo = async () => {
     if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.query) {
       const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -107,7 +144,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         elements.pageTitle.textContent = activeTab.title || 'Untitled Page';
         elements.pageUrl.textContent = activeTab.url || '';
 
-        // Extract selected text if available
         try {
           const results = await chrome.scripting.executeScript({
             target: { tabId: activeTab.id },
@@ -121,7 +157,24 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
           }
         } catch {
-          // Restricted tabs (chrome://, about:) don't allow script injection
+          // Restricted tabs
+        }
+
+        articleClip = await extractArticleFromTab(activeTab.id);
+        if (articleClip && articleClip.html && articleClip.wordCount > 40) {
+          elements.articleWordcount.textContent = `${articleClip.wordCount} words`;
+          elements.articleExcerpt.textContent = articleClip.excerpt || articleClip.text.slice(0, 240);
+          elements.articlePreview.classList.remove('hidden');
+          if (articleClip.title) {
+            elements.pageTitle.textContent = articleClip.title;
+          }
+        } else {
+          elements.articlePreview.classList.add('hidden');
+          if (articleClip && articleClip.wordCount) {
+            elements.articleWordcount.textContent = `${articleClip.wordCount} words (short)`;
+            elements.articleExcerpt.textContent = articleClip.excerpt || 'Page looks short; body will still be sent if enabled.';
+            elements.articlePreview.classList.remove('hidden');
+          }
         }
       }
     } else {
@@ -130,7 +183,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   };
 
-  // 4. Toggle Settings View
   elements.toggleSettingsBtn.addEventListener('click', () => {
     const isShowingSettings = !elements.settingsView.classList.contains('hidden');
     if (isShowingSettings) {
@@ -142,7 +194,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // 5. Save Settings Handlers
   elements.testConnBtn.addEventListener('click', async () => {
     const url = elements.serverUrlInput.value.trim().replace(/\/+$/, '');
     const token = elements.serverTokenInput.value.trim();
@@ -159,7 +210,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (isOnline) {
       showToast('Successfully connected to Sparkkeep!', 'success');
     } else {
-      showToast('Could not reach instance. Check URL & network.', 'error');
+      showToast('Could not reach instance. Unlock edge gate in this browser if needed.', 'error');
     }
   });
 
@@ -171,14 +222,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     await checkConnection(url, token);
     showToast('Settings saved successfully!');
 
-    // Switch back to capture view after saving
     setTimeout(() => {
       elements.settingsView.classList.add('hidden');
       elements.captureView.classList.remove('hidden');
     }, 600);
   });
 
-  // 6. Submit Capture
   elements.captureForm.addEventListener('submit', async (e) => {
     e.preventDefault();
 
@@ -190,7 +239,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    const title = activeTab ? activeTab.title : elements.pageTitle.textContent;
+    const title = (articleClip && articleClip.title) || (activeTab ? activeTab.title : elements.pageTitle.textContent);
     const url = activeTab ? activeTab.url : elements.pageUrl.textContent;
     const horizon = elements.cardHorizon.value;
     const tags = elements.cardTags.value
@@ -198,8 +247,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       .map((t) => t.trim().replace(/^#/, ''))
       .filter(Boolean);
     const note = elements.cardNote.value.trim();
+    const includeArticle = elements.includeArticle ? elements.includeArticle.checked : true;
 
-    // Construct unified text payload
     let fullText = selectedText ? `Quote:\n"${selectedText}"\n\n` : '';
     if (note) fullText += `Note: ${note}\n`;
 
@@ -211,6 +260,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       tags: tags.length > 0 ? tags : undefined,
     };
 
+    if (includeArticle && articleClip && articleClip.html) {
+      payload.article_html = articleClip.html;
+      if (articleClip.byline) {
+        payload.caption = [payload.text, `Byline: ${articleClip.byline}`].filter(Boolean).join('\n');
+      }
+    }
+
     elements.submitBtn.disabled = true;
     elements.submitBtn.innerHTML = '<span>Saving Spark...</span>';
 
@@ -220,16 +276,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         headers['Authorization'] = `Bearer ${config.serverToken}`;
       }
 
-      const res = await fetch(`${config.serverUrl}/api/v1/capture`, {
+      const res = await apiFetch(`${config.serverUrl}/api/v1/capture`, {
         method: 'POST',
         headers: headers,
         body: JSON.stringify(payload),
       });
 
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data.discarded) {
+          showToast(`Filtered as noise: ${data.reason || 'discarded'}`, 'error');
+          elements.submitBtn.disabled = false;
+          elements.submitBtn.innerHTML = '<span>Capture Spark</span><span class="btn-kbd">↵ Enter</span>';
+          return;
+        }
         elements.submitBtn.innerHTML = '<span>✓ Captured!</span>';
         elements.submitBtn.style.background = 'var(--accent-emerald)';
-        showToast('Spark captured into your inbox!');
+        const extra = includeArticle && articleClip && articleClip.wordCount
+          ? ` (${articleClip.wordCount} words)`
+          : '';
+        showToast(`Spark captured into your inbox!${extra}`);
         setTimeout(() => {
           if (typeof window !== 'undefined' && window.close) {
             window.close();
@@ -237,7 +303,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         }, 1200);
       } else {
         const data = await res.json().catch(() => ({}));
-        showToast(`Capture failed: ${data.error || 'HTTP ' + res.status}`, 'error');
+        if (data && data.error === 'gate_password_required') {
+          showToast('Edge gate locked. Open spark.qblog.top and unlock in this browser first.', 'error');
+        } else {
+          showToast(`Capture failed: ${data.error || 'HTTP ' + res.status}`, 'error');
+        }
         elements.submitBtn.disabled = false;
         elements.submitBtn.innerHTML = '<span>Capture Spark</span><span class="btn-kbd">↵ Enter</span>';
       }
@@ -248,7 +318,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Initialization
   const initialConfig = await getConfig();
   elements.serverUrlInput.value = initialConfig.serverUrl;
   elements.serverTokenInput.value = initialConfig.serverToken;

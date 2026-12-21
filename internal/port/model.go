@@ -449,6 +449,7 @@ type Capture struct {
 	Caption       string    `json:"caption"`
 	Transcript    string    `json:"transcript"`
 	ImageDigest   string    `json:"image_digest"`
+	ArticleHTML   string    `json:"article_html,omitempty"`
 	Notes         []string  `json:"notes"`
 	CreatedAt     time.Time `json:"created_at"`
 }

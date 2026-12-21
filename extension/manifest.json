@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Sparkkeep Web Clipper",
-  "version": "0.1.0",
-  "description": "Capture links, articles, and research quotes directly into your private Sparkkeep instance with 1-click triage.",
+  "version": "0.2.0",
+  "description": "Clip the current page article into your private Sparkkeep instance with readable HTML snapshot.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
@@ -31,8 +31,12 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_end"
     }
   ],

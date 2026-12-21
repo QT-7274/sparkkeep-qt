@@ -1414,6 +1414,7 @@ export const ptBR = {
       provenance: 'Procedência da fonte',
       openSource: 'Abrir fonte original',
       viewCaptured: 'Ver conteúdo capturado',
+      originalArticle: 'Artigo original',
       fromSameSource: 'Da mesma fonte ({{count}})',
       singleIdea: 'Ideia única desta fonte.',
       mergeTitle: 'Mesclar ao card atual',

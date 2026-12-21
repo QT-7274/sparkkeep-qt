@@ -1397,6 +1397,7 @@ export const en = {
       provenance: 'Source Provenance',
       openSource: 'Open Original Source',
       viewCaptured: 'View Captured Content',
+      originalArticle: 'Original Article',
       fromSameSource: 'From Same Source ({{count}})',
       singleIdea: 'Single idea from this source.',
       mergeTitle: 'Merge into current card',

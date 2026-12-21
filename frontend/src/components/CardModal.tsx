@@ -37,6 +37,7 @@ import {
   CardMetadataPanel,
   CardActionsChecklist,
   CardCommentsSection,
+  ArticleReader,
 } from './card-modal';
 import { useLocale } from '../i18n';
 
@@ -1235,6 +1236,15 @@ export const CardModal: React.FC<CardModalProps> = ({
               </div>
             )}
 
+            {capture?.article_html ? (
+              <ArticleReader
+                html={capture.article_html}
+                title={capture.title || card.title}
+                sourceUrl={capture.source_url || card.source_url}
+                defaultOpen={true}
+              />
+            ) : null}
+
             {/* STAGE: INBOX */}
             {status === 'inbox' && (
               <>
@@ -1792,6 +1802,17 @@ export const CardModal: React.FC<CardModalProps> = ({
                   <div style={{ fontSize: 12.5, color: 'var(--text-main)', maxHeight: 200, overflowY: 'auto', background: 'var(--surface-sunken)', padding: 10, borderRadius: 6, whiteSpace: 'pre-wrap' }}>
                     {capture.transcript}
                   </div>
+                </div>
+              )}
+
+              {capture?.article_html && (
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-dim)', marginBottom: 4 }}>{t('cards.modal.originalArticle')}</div>
+                  <div
+                    className="article-reader-content"
+                    style={{ maxHeight: 360, overflowY: 'auto', background: 'var(--surface-sunken)', padding: 12, borderRadius: 6 }}
+                    dangerouslySetInnerHTML={{ __html: capture.article_html }}
+                  />
                 </div>
               )}
 

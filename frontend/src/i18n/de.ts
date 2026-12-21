@@ -1417,6 +1417,7 @@ export const de = {
       provenance: 'Quellenherkunft',
       openSource: 'Originalquelle öffnen',
       viewCaptured: 'Erfassten Inhalt ansehen',
+      originalArticle: 'Originalartikel',
       fromSameSource: 'Aus derselben Quelle ({{count}})',
       singleIdea: 'Einzelne Idee aus dieser Quelle.',
       mergeTitle: 'In aktuelle Karte zusammenführen',

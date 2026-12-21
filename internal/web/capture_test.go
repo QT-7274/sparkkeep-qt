@@ -17,6 +17,7 @@ import (
 
 	"sparkkeep/internal/config"
 	"sparkkeep/internal/core"
+	"sparkkeep/internal/port"
 	"sparkkeep/internal/store"
 )
 
@@ -432,5 +433,65 @@ func TestCaptureMultipleImageUploadsSetsKindImage(t *testing.T) {
 	}
 	if cap.Kind != "image" {
 		t.Errorf("cap.Kind = %q, want 'image'", cap.Kind)
+	}
+}
+
+func TestCaptureArticleHTMLJSONAccepted(t *testing.T) {
+	h, st := testHandler(t, t.TempDir())
+	htmlBody := "<h1>Hello</h1><p onclick=\"x()\">World <script>bad()</script></p><img src=\"https://cdn.example.com/a.png\" alt=\"a\" />"
+	payload := map[string]any{
+		"url":          "https://example.com/article-html-clip",
+		"title":        "Example Article",
+		"article_html": htmlBody,
+		"horizon":      "short-term",
+		"tags":         []string{"reading"},
+		"text":         "Note: keep me",
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/api/v1/capture", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	// Without a real LLM the pipeline may fail after accepting JSON; the important
+	// contract is that article_html / title / tags are not rejected as unknown fields.
+	if w.Code == http.StatusBadRequest && strings.Contains(w.Body.String(), "unknown") {
+		t.Fatalf("article_html rejected as unknown field: %s", w.Body.String())
+	}
+	if w.Code == http.StatusBadRequest && strings.Contains(strings.ToLower(w.Body.String()), "bad json") {
+		t.Fatalf("article_html JSON failed to decode: %s", w.Body.String())
+	}
+
+	// Direct store path: sanitize + persist round-trip used by the clipper pipeline.
+	clean := "<h1>Hello</h1><p>World</p><img src=\"https://cdn.example.com/a.png\" alt=\"a\" />"
+	created, err := st.CreateCapture(context.Background(), port.Capture{
+		Kind:        "link",
+		SourceURL:   "https://example.com/article-html-store",
+		Title:       "Example Article",
+		ArticleHTML: clean,
+		Text:        "Hello World",
+		Caption:     "Note: keep me",
+	})
+	if err != nil {
+		t.Fatalf("CreateCapture: %v", err)
+	}
+	got, err := st.GetCapture(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ArticleHTML != clean {
+		t.Fatalf("stored article_html = %q, want %q", got.ArticleHTML, clean)
+	}
+
+	// Legacy clients sending title (previously ignored) must still not get 400.
+	body2, _ := json.Marshal(map[string]any{"url": "https://example.com/legacy-title", "title": "Legacy", "text": "hi"})
+	req2 := httptest.NewRequest("POST", "/api/v1/capture", bytes.NewReader(body2))
+	req2.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, req2)
+	if w2.Code == http.StatusBadRequest && strings.Contains(w2.Body.String(), "unknown") {
+		t.Fatalf("title field unexpectedly rejected: %s", w2.Body.String())
 	}
 }

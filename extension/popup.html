@@ -8,7 +8,6 @@
 </head>
 <body>
   <div class="popup-container">
-    <!-- Header -->
     <header class="popup-header">
       <div class="brand">
         <span class="brand-spark">⚡</span>
@@ -20,15 +19,26 @@
       </div>
     </header>
 
-    <!-- Main Capture Screen -->
     <main id="capture-view" class="view">
       <div class="page-preview-card">
         <div id="page-title" class="preview-title" title="Page Title">Loading active tab...</div>
         <div id="page-url" class="preview-url" title="Page URL">...</div>
       </div>
 
+      <div id="article-preview" class="article-preview hidden">
+        <div class="article-preview-header">
+          <span class="selection-label">Article snapshot</span>
+          <span id="article-wordcount" class="article-meta"></span>
+        </div>
+        <div id="article-excerpt" class="article-excerpt"></div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="include-article" checked />
+          <span>Save readable article body (Cubox-style)</span>
+        </label>
+      </div>
+
       <div id="selection-box" class="selection-box hidden">
-        <span class="selection-label">Selected Text:</span>
+        <span class="selection-label">Selected Quote:</span>
         <blockquote id="selection-text" class="selection-content"></blockquote>
       </div>
 
@@ -63,7 +73,6 @@
       </form>
     </main>
 
-    <!-- Settings & Pairing Screen -->
     <section id="settings-view" class="view hidden">
       <div class="settings-header">
         <h2 class="settings-title">Instance Connection</h2>
@@ -72,8 +81,8 @@
 
       <div class="form-group">
         <label for="server-url">Sparkkeep Server URL</label>
-        <input type="url" id="server-url" class="input-text" placeholder="https://sparkkeep.my-nas.net or http://localhost:8080">
-        <span class="field-hint">Your private instance root address.</span>
+        <input type="url" id="server-url" class="input-text" placeholder="https://spark.qblog.top or http://localhost:8080">
+        <span class="field-hint">Your private instance root address. If you use an EdgeOne password gate, unlock the site in this browser first so the sk_gate cookie is set.</span>
       </div>
 
       <div class="form-group">
@@ -88,11 +97,10 @@
       </div>
 
       <div class="auto-pair-hint">
-        💡 <strong>Magic Pair:</strong> Log into your Sparkkeep Web App, go to <em>Settings &rarr; Integrations</em>, and click <strong>"1-Click Pair Extension"</strong> to configure automatically!
+        💡 <strong>Magic Pair:</strong> Unlock and open your Sparkkeep Web App, go to <em>Settings → Integrations</em>, and click <strong>"1-Click Pair Extension"</strong>.
       </div>
     </section>
 
-    <!-- Feedback Banner -->
     <div id="toast-banner" class="toast-banner hidden"></div>
   </div>
 

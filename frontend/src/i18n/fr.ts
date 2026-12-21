@@ -1385,6 +1385,7 @@ export const fr = {
       provenance: 'Provenance de la source',
       openSource: "Ouvrir la source d'origine",
       viewCaptured: 'Voir le contenu capturé',
+      originalArticle: 'Article original',
       fromSameSource: 'Provenant de la même source ({{count}})',
       singleIdea: 'Une seule idée issue de cette source.',
       mergeTitle: 'Fusionner dans la carte actuelle',

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -10,6 +12,7 @@ import (
 
 	"sparkkeep/internal/capture"
 	"sparkkeep/internal/core"
+	"sparkkeep/internal/port"
 )
 
 // capture accepts a paste/paste-or-upload in one multipart request: an
@@ -22,30 +25,49 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		var req struct {
-			URL     string `json:"url"`
-			Text    string `json:"text"`
-			Caption string `json:"caption"`
+			URL         string   `json:"url"`
+			Text        string   `json:"text"`
+			Caption     string   `json:"caption"`
+			Title       string   `json:"title"`
+			ArticleHTML string   `json:"article_html"`
+			Horizon     string   `json:"horizon"`
+			Tags        []string `json:"tags"`
 		}
-		if err := decodeJSON(w, r, &req); err != nil {
+		if err := decodeCaptureJSON(w, r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
 			return
 		}
 		url := strings.TrimSpace(req.URL)
 		text := strings.TrimSpace(req.Text)
 		caption := strings.TrimSpace(req.Caption)
+		title := strings.TrimSpace(req.Title)
+		articleHTML := strings.TrimSpace(req.ArticleHTML)
 		raw := url
 		if raw == "" {
 			raw = text
 		}
-		if raw == "" {
+		if raw == "" && articleHTML == "" {
 			writeErr(w, http.StatusBadRequest, "provide a url or text")
 			return
 		}
+		if raw == "" {
+			raw = title
+		}
 		share := capture.Recognize(raw)
+		if url != "" {
+			share.URL = url
+			share.Kind = capture.KindLink
+		}
 		if caption != "" {
 			share.Caption = caption
 		} else if text != "" && text != raw {
 			share.Caption = text
+		}
+		if title != "" {
+			share.Title = title
+		}
+		if articleHTML != "" {
+			share.ArticleHTML = articleHTML
 		}
 		ids, err := a.svc.CaptureShare(r.Context(), share)
 		if err != nil {
@@ -66,6 +88,7 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, err)
 			return
 		}
+		a.applyCapturePrefs(r.Context(), ids, req.Horizon, req.Tags)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "card_ids": ids})
 		return
 	}
@@ -267,4 +290,50 @@ func (a *api) getCapture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": cap})
+}
+
+// decodeCaptureJSON allows larger bodies so clipped article HTML fits (up to 2 MiB).
+func decodeCaptureJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	defer r.Body.Close()
+	return json.NewDecoder(r.Body).Decode(v)
+}
+
+// applyCapturePrefs overlays optional horizon/tags from the browser clipper after triage.
+func (a *api) applyCapturePrefs(ctx context.Context, ids []int64, horizon string, tags []string) {
+	if a.svc == nil || a.svc.Store == nil || len(ids) == 0 {
+		return
+	}
+	horizon = strings.TrimSpace(horizon)
+	var cleanTags []string
+	for _, t := range tags {
+		t = strings.TrimSpace(strings.TrimPrefix(t, "#"))
+		if t != "" {
+			cleanTags = append(cleanTags, t)
+		}
+	}
+	if horizon == "" && len(cleanTags) == 0 {
+		return
+	}
+	for _, id := range ids {
+		if horizon != "" {
+			h := horizon
+			status := ""
+			switch h {
+			case "now":
+				h = port.HorizonShortTerm
+			case "someday":
+				h = port.HorizonLongTerm
+				status = port.StatusShelved
+			}
+			patch := port.CardPatch{Horizon: &h}
+			if status != "" {
+				patch.Status = &status
+			}
+			_, _ = a.svc.Store.UpdateCard(ctx, id, patch)
+		}
+		if len(cleanTags) > 0 {
+			_ = a.svc.SetCardTags(ctx, id, cleanTags)
+		}
+	}
 }

@@ -48,6 +48,8 @@ type Share struct {
 	Kind                string
 	URL                 string
 	Caption             string
+	Title               string // optional override from browser clipper
+	ArticleHTML         string // sanitized later; clipped article body from extension
 	Files               []File
 	SourceChannel       string
 	SourceChannelChatID string
@@ -63,6 +65,7 @@ type Fetched struct {
 	Caption     string
 	Transcript  string
 	ImageDigest string
+	ArticleHTML string
 	Files       []File
 	// Notes are extraction warnings, never content. Anything we could not
 	// read lands here so the analyzer can qualify the card instead of

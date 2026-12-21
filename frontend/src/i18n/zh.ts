@@ -1400,6 +1400,7 @@ export const zh = {
       provenance: '来源出处',
       openSource: '打开原始来源',
       viewCaptured: '查看采集内容',
+      originalArticle: '原文阅读',
       fromSameSource: '来自同一来源（{{count}}）',
       singleIdea: '此来源只有一个想法。',
       mergeTitle: '合并到当前卡片',
