@@ -11,6 +11,7 @@ import (
 	"sparkkeep/internal/core"
 	"sparkkeep/internal/obsidian"
 	"sparkkeep/internal/port"
+	"sparkkeep/internal/urlnorm"
 )
 
 func (a *api) listCards(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +149,7 @@ func (a *api) patchCard(w http.ResponseWriter, r *http.Request) {
 	}
 	var b struct {
 		Title              *string           `json:"title"`
+		CoverImage         *string           `json:"cover_image"`
 		Status             *string           `json:"status"`
 		Horizon            *string           `json:"horizon"`
 		Note               *string           `json:"note"`
@@ -194,6 +196,20 @@ func (a *api) patchCard(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid horizon: "+*b.Horizon)
 		return
 	}
+	if b.CoverImage != nil {
+		trimmed := strings.TrimSpace(*b.CoverImage)
+		if trimmed == "" {
+			empty := ""
+			b.CoverImage = &empty
+		} else {
+			norm := urlnorm.NormalizeCoverImageURL(trimmed, "")
+			if norm == "" {
+				writeErr(w, http.StatusBadRequest, "invalid cover_image: must be an http:// or https:// URL up to 2048 characters")
+				return
+			}
+			b.CoverImage = &norm
+		}
+	}
 	if b.References != nil {
 		if err := normalizeReferences(*b.References); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -208,6 +224,7 @@ func (a *api) patchCard(w http.ResponseWriter, r *http.Request) {
 	oldStatus := card.Status
 	patch := port.CardPatch{
 		Title:              b.Title,
+		CoverImage:         b.CoverImage,
 		Status:             b.Status,
 		Horizon:            b.Horizon,
 		Note:               b.Note,
@@ -231,7 +248,7 @@ func (a *api) patchCard(w http.ResponseWriter, r *http.Request) {
 		ResearchState:      b.ResearchState,
 		References:         b.References,
 	}
-	if patch.Title != nil || patch.Status != nil || patch.Horizon != nil || patch.Note != nil || patch.Type != nil || patch.TLDR != nil || patch.WhyCare != nil || patch.Claims != nil || patch.OpenQuestions != nil || patch.Signals != nil || patch.Worthiness != nil || patch.ExecutiveSummary != nil || patch.ValueProposition != nil || patch.ProposedActions != nil || patch.CompletedActions != nil || patch.ActionsSource != nil || patch.AnalysisFailed != nil || patch.ResearchVerdict != nil || patch.ResearchConfidence != nil || patch.SuggestedHorizon != nil || patch.SuggestedTags != nil || patch.ResearchState != nil || patch.References != nil {
+	if patch.Title != nil || patch.CoverImage != nil || patch.Status != nil || patch.Horizon != nil || patch.Note != nil || patch.Type != nil || patch.TLDR != nil || patch.WhyCare != nil || patch.Claims != nil || patch.OpenQuestions != nil || patch.Signals != nil || patch.Worthiness != nil || patch.ExecutiveSummary != nil || patch.ValueProposition != nil || patch.ProposedActions != nil || patch.CompletedActions != nil || patch.ActionsSource != nil || patch.AnalysisFailed != nil || patch.ResearchVerdict != nil || patch.ResearchConfidence != nil || patch.SuggestedHorizon != nil || patch.SuggestedTags != nil || patch.ResearchState != nil || patch.References != nil {
 		if a.svc != nil {
 			card, err = a.svc.UpdateCard(r.Context(), id, patch)
 		} else {

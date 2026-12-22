@@ -23,6 +23,7 @@ import {
   FileCode,
   Maximize2,
   Minimize2,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { CustomSelect } from './CustomSelect';
 import { cardHorizonOptions, cardTypeOptions } from './selectOptions';
@@ -40,6 +41,22 @@ import {
   ArticleReader,
 } from './card-modal';
 import { useLocale } from '../i18n';
+import '../styles/cover-image.css';
+
+function validateCoverImageUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length > 2048) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
 
 export interface CardModalProps {
   card: Card;
@@ -84,6 +101,12 @@ export const CardModal: React.FC<CardModalProps> = ({
 
   // Local Form States
   const [title, setTitle] = useState(card.title || '');
+  const [coverImage, setCoverImage] = useState(card.cover_image || '');
+  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
+  const [isEditingCover, setIsEditingCover] = useState(false);
+  const [coverDraft, setCoverDraft] = useState(card.cover_image || '');
+  const [coverError, setCoverError] = useState('');
+  const [isCoverLightboxOpen, setIsCoverLightboxOpen] = useState(false);
   const [tldr, setTldr] = useState(card.tldr || card.executive_summary || card.summary || '');
   const [whyCare, setWhyCare] = useState(card.why_care || card.value_proposition || '');
   const [claims, setClaims] = useState<string[]>(card.claims || []);
@@ -132,6 +155,7 @@ export const CardModal: React.FC<CardModalProps> = ({
   /* oxlint-disable react/set-state-in-effect */
   useEffect(() => {
     setTitle(card.title || '');
+    setCoverImage(card.cover_image || '');
     setTldr(card.tldr || card.executive_summary || card.summary || '');
     setWhyCare(card.why_care || card.value_proposition || '');
     setClaims(card.claims || []);
@@ -594,6 +618,10 @@ export const CardModal: React.FC<CardModalProps> = ({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (isCoverLightboxOpen) {
+          setIsCoverLightboxOpen(false);
+          return;
+        }
         if (isCaptureModalOpen) {
           setIsCaptureModalOpen(false);
           return;
@@ -642,6 +670,7 @@ export const CardModal: React.FC<CardModalProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    isCoverLightboxOpen,
     isCaptureModalOpen,
     isSplitModalOpen,
     splitSecondTitle,
@@ -659,6 +688,36 @@ export const CardModal: React.FC<CardModalProps> = ({
     onUpdate,
     handlePerformSplit,
   ]);
+
+  const showModalCover = Boolean(coverImage && failedCoverUrl !== coverImage);
+
+  const handleOpenCoverEditor = () => {
+    setCoverDraft(coverImage);
+    setCoverError('');
+    setIsEditingCover(true);
+  };
+
+  const handleSaveCover = () => {
+    const validated = validateCoverImageUrl(coverDraft);
+    if (validated === null) {
+      setCoverError(t('cards.modal.coverInvalidUrl'));
+      return;
+    }
+    setCoverError('');
+    setCoverImage(validated);
+    setFailedCoverUrl(null);
+    setIsEditingCover(false);
+    onUpdate(card.id, { cover_image: validated });
+  };
+
+  const handleClearCover = () => {
+    setCoverError('');
+    setCoverDraft('');
+    setCoverImage('');
+    setFailedCoverUrl(null);
+    setIsEditingCover(false);
+    onUpdate(card.id, { cover_image: '' });
+  };
 
   const isFailed = Boolean(card.analysis_failed || card.title === 'Analysis failed');
   const platform = getPlatformInfo(card.source_url);
@@ -1031,6 +1090,88 @@ export const CardModal: React.FC<CardModalProps> = ({
             </div>
           </div>
 
+          {/* Top Cover Banner */}
+          {showModalCover && (
+            <div className="modal-cover-wrap">
+              <img
+                src={coverImage}
+                alt={title || t('cards.modal.coverAlt')}
+                className="modal-cover-img"
+                referrerPolicy="no-referrer"
+                title={t('cards.modal.coverZoomTitle')}
+                onClick={() => setIsCoverLightboxOpen(true)}
+                onError={() => setFailedCoverUrl(coverImage)}
+              />
+              <div className="modal-cover-actions">
+                <button
+                  type="button"
+                  className="modal-cover-action-btn"
+                  onClick={handleOpenCoverEditor}
+                >
+                  <ImageIcon size={12} />
+                  <span>{t('cards.modal.coverEdit')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="modal-cover-action-btn"
+                  onClick={handleClearCover}
+                  aria-label={t('cards.modal.coverClear')}
+                >
+                  <X size={12} />
+                  <span>{t('cards.modal.coverClear')}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isEditingCover && (
+            <div className="modal-cover-editor">
+              <div className="modal-cover-editor-row">
+                <input
+                  type="url"
+                  className="modal-cover-input"
+                  value={coverDraft}
+                  onChange={(e) => {
+                    setCoverDraft(e.target.value);
+                    if (coverError) setCoverError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveCover();
+                    } else if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setIsEditingCover(false);
+                      setCoverError('');
+                    }
+                  }}
+                  placeholder={t('cards.modal.coverPlaceholder')}
+                  aria-label={t('cards.modal.coverAlt')}
+                />
+                <button type="button" className="btn-primary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={handleSaveCover}>
+                  {t('cards.modal.coverSave')}
+                </button>
+                {coverImage && (
+                  <button type="button" className="btn-secondary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={handleClearCover}>
+                    {t('cards.modal.coverClear')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => {
+                    setIsEditingCover(false);
+                    setCoverError('');
+                  }}
+                >
+                  {t('cards.modal.coverCancel')}
+                </button>
+              </div>
+              {coverError && <div className="modal-cover-error">{coverError}</div>}
+            </div>
+          )}
+
           {/* Title Row with Inline Editing */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <input
@@ -1054,6 +1195,17 @@ export const CardModal: React.FC<CardModalProps> = ({
 
           {/* Chips Row: Platform, Type, Horizon, Worthiness, Signals, Action Buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {!showModalCover && !isEditingCover && (
+              <button
+                type="button"
+                className="modal-cover-add-btn"
+                onClick={handleOpenCoverEditor}
+              >
+                <ImageIcon size={11} />
+                <span>{t('cards.modal.coverAdd')}</span>
+              </button>
+            )}
+
             {/* Platform */}
             <span
               className="card-platform-glyph"
@@ -1940,6 +2092,35 @@ export const CardModal: React.FC<CardModalProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+      {isCoverLightboxOpen && showModalCover && (
+        <div
+          className="cover-lightbox"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsCoverLightboxOpen(false);
+          }}
+        >
+          <button
+            type="button"
+            className="cover-lightbox-close"
+            aria-label={t('cards.modal.closeTitle')}
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsCoverLightboxOpen(false);
+            }}
+          >
+            <X size={18} />
+          </button>
+          <img
+            src={coverImage}
+            alt={title || t('cards.modal.coverAlt')}
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
     </div>

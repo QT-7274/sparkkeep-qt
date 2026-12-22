@@ -502,6 +502,9 @@ func (s *Service) CaptureShare(ctx context.Context, share capture.Share) ([]int6
 		capRow.Caption = clipRunes(fetched.Caption, 5000)
 		capRow.Transcript = clipRunes(fetched.Transcript, 50000)
 		capRow.ImageDigest = clipRunes(fetched.ImageDigest, 5000)
+		if fetched.CoverImage != "" {
+			capRow.CoverImage = fetched.CoverImage
+		}
 		if fetched.ArticleHTML != "" {
 			capRow.ArticleHTML = fetched.ArticleHTML
 			capRow.ArticleTruncated = fetched.ArticleTruncated
@@ -581,6 +584,7 @@ func (s *Service) CaptureShare(ctx context.Context, share capture.Share) ([]int6
 		if capRow.ID > 0 {
 			card.CaptureID = &capRow.ID
 		}
+		card.CoverImage = fetched.CoverImage
 		card.SourceChannel = share.SourceChannel
 		card.SourceChannelChatID = share.SourceChannelChatID
 		card.SourceChannelMsgID = share.SourceChannelMsgID
@@ -622,6 +626,7 @@ func (s *Service) persistCapture(ctx context.Context, share capture.Share, fetch
 		Caption:          clipRunes(fetched.Caption, 5000),
 		Transcript:       clipRunes(fetched.Transcript, 50000),
 		ImageDigest:      clipRunes(fetched.ImageDigest, 5000),
+		CoverImage:       fetched.CoverImage,
 		ArticleHTML:      fetched.ArticleHTML,
 		ArticleTruncated: fetched.ArticleTruncated,
 		Notes:            fetched.Notes,
@@ -1754,6 +1759,7 @@ func (s *Service) failCard(ctx context.Context, fetched capture.Fetched, raw str
 			Caption:          clipRunes(fetched.Caption, 5000),
 			Transcript:       clipRunes(fetched.Transcript, 50000),
 			ImageDigest:      clipRunes(fetched.ImageDigest, 5000),
+			CoverImage:       fetched.CoverImage,
 			ArticleHTML:      fetched.ArticleHTML,
 			ArticleTruncated: fetched.ArticleTruncated,
 			Notes:            fetched.Notes,
@@ -1769,6 +1775,7 @@ func (s *Service) failCard(ctx context.Context, fetched capture.Fetched, raw str
 		Status:         port.StatusInbox,
 		SourceURL:      fetched.URL,
 		SourceNote:     raw,
+		CoverImage:     fetched.CoverImage,
 		AnalysisFailed: true,
 	}
 	created, err := s.Store.CreateCard(ctx, card)
@@ -1796,6 +1803,7 @@ func (s *Service) fetchContent(share capture.Share) capture.Fetched {
 			Title:            strings.TrimSpace(share.Title),
 			Text:             plain,
 			Caption:          share.Caption,
+			CoverImage:       urlnorm.NormalizeCoverImageURL(share.CoverImage, share.URL),
 			ArticleHTML:      clean,
 			ArticleTruncated: truncated || share.ArticleTruncated,
 		}
@@ -1828,6 +1836,11 @@ func (s *Service) fetchContent(share capture.Share) capture.Fetched {
 	if share.Title != "" && f.Title == "" {
 		f.Title = share.Title
 	}
+	if shareCover := urlnorm.NormalizeCoverImageURL(share.CoverImage, share.URL); shareCover != "" {
+		f.CoverImage = shareCover
+	} else {
+		f.CoverImage = urlnorm.NormalizeCoverImageURL(f.CoverImage, share.URL)
+	}
 	return f
 }
 
@@ -1850,6 +1863,9 @@ func mergeFetched(a, b capture.Fetched) capture.Fetched {
 	}
 	if b.Caption != "" {
 		a.Caption = b.Caption
+	}
+	if b.CoverImage != "" {
+		a.CoverImage = b.CoverImage
 	}
 	if b.Transcript != "" {
 		a.Transcript = b.Transcript
@@ -2468,6 +2484,10 @@ func (s *Service) UpdateCaptureArticle(ctx context.Context, share capture.Share)
 	if capRec.NormalizedURL == "" {
 		capRec.NormalizedURL = urlnorm.Normalize(capRec.SourceURL)
 	}
+	newCover := urlnorm.NormalizeCoverImageURL(share.CoverImage, sourceURL)
+	if newCover != "" {
+		capRec.CoverImage = newCover
+	}
 
 	updatedCap, err := s.Store.UpdateCapture(ctx, capRec)
 	if err != nil {
@@ -2477,6 +2497,13 @@ func (s *Service) UpdateCaptureArticle(ctx context.Context, share capture.Share)
 	var cardID int64
 	if card, cerr := s.linkedCardForCapture(ctx, updatedCap); cerr == nil {
 		cardID = card.ID
+		// Only fill cover image when the card currently has none; never overwrite
+		// an existing or manually edited cover.
+		if newCover != "" && strings.TrimSpace(card.CoverImage) == "" {
+			if _, uerr := s.Store.UpdateCard(ctx, cardID, port.CardPatch{CoverImage: &newCover}); uerr != nil {
+				s.Logf("core: set cover image on update %d: %v", cardID, uerr)
+			}
+		}
 	} else if !errors.Is(cerr, port.ErrNotFound) {
 		return UpdateCaptureResult{}, cerr
 	}
@@ -2528,6 +2555,7 @@ func (s *Service) updateLegacyCardArticle(ctx context.Context, share capture.Sha
 	if title == "" {
 		title = legacyCard.Title
 	}
+	newCover := urlnorm.NormalizeCoverImageURL(share.CoverImage, sourceURL)
 	newCap, err := s.Store.CreateCapture(ctx, port.Capture{
 		Kind:             capture.KindLink,
 		SourceURL:        sourceURL,
@@ -2536,6 +2564,7 @@ func (s *Service) updateLegacyCardArticle(ctx context.Context, share capture.Sha
 		Title:            clipRunes(title, 1000),
 		Text:             clipRunes(plain, 50000),
 		Caption:          clipRunes(strings.TrimSpace(share.Caption), 5000),
+		CoverImage:       newCover,
 		ArticleHTML:      cleanHTML,
 		ArticleTruncated: isTruncated,
 	})
@@ -2543,7 +2572,11 @@ func (s *Service) updateLegacyCardArticle(ctx context.Context, share capture.Sha
 		return UpdateCaptureResult{}, err
 	}
 
-	if _, lerr := s.Store.UpdateCard(ctx, legacyCard.ID, port.CardPatch{CaptureID: &newCap.ID}); lerr != nil {
+	linkPatch := port.CardPatch{CaptureID: &newCap.ID}
+	if newCover != "" && strings.TrimSpace(legacyCard.CoverImage) == "" {
+		linkPatch.CoverImage = &newCover
+	}
+	if _, lerr := s.Store.UpdateCard(ctx, legacyCard.ID, linkPatch); lerr != nil {
 		return UpdateCaptureResult{}, lerr
 	}
 

@@ -10,6 +10,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Capture Form
     pageTitle: document.getElementById('page-title'),
     pageUrl: document.getElementById('page-url'),
+    coverPreview: document.getElementById('cover-preview'),
+    coverThumb: document.getElementById('cover-thumb'),
+    removeCoverBtn: document.getElementById('remove-cover-btn'),
     duplicateBanner: document.getElementById('duplicate-banner'),
     duplicateDetail: document.getElementById('duplicate-detail'),
     reanalyzeRow: document.getElementById('reanalyze-row'),
@@ -44,6 +47,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let activeTab = null;
   let currentSelection = '';
   let articleClip = null;
+  let coverImageUrl = '';
   let duplicateInfo = null;
   // 'idle' (no lookup needed) | 'pending' | 'done' | 'failed'
   let lookupState = 'idle';
@@ -258,6 +262,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (articleClip.title) {
               elements.pageTitle.textContent = articleClip.title;
             }
+            if (articleClip.coverImage) {
+              coverImageUrl = articleClip.coverImage;
+              elements.coverThumb.src = coverImageUrl;
+              elements.coverPreview.classList.remove('hidden');
+            }
             if (articleClip.selectedText) {
               currentSelection = articleClip.selectedText;
               elements.selectionText.textContent = currentSelection;
@@ -292,6 +301,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     elements.pageTitle.textContent = 'Unable to read active tab';
   }
   await lookupPromise;
+
+  elements.coverThumb.addEventListener('error', () => {
+    elements.coverPreview.classList.add('hidden');
+    coverImageUrl = '';
+  });
+
+  elements.removeCoverBtn.addEventListener('click', () => {
+    coverImageUrl = '';
+    elements.coverThumb.removeAttribute('src');
+    elements.coverPreview.classList.add('hidden');
+  });
 
   // Fallback action buttons when qualityWarning triggers
   elements.fallbackSelectionBtn.addEventListener('click', () => {
@@ -423,6 +443,10 @@ Quote:
 
     if (duplicateMode === 'update') {
       payload.reanalyze = Boolean(elements.reanalyzeCheckbox.checked);
+    }
+
+    if (coverImageUrl) {
+      payload.cover_image = coverImageUrl;
     }
 
     if (includeArticle && articleClip && articleClip.html) {

@@ -29,6 +29,7 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 			Text             string   `json:"text"`
 			Caption          string   `json:"caption"`
 			Title            string   `json:"title"`
+			CoverImage       string   `json:"cover_image"`
 			ArticleHTML      string   `json:"article_html"`
 			ArticleTruncated bool     `json:"article_truncated"`
 			DuplicateMode    string   `json:"duplicate_mode"`
@@ -69,6 +70,9 @@ func (a *api) capture(w http.ResponseWriter, r *http.Request) {
 		}
 		if title != "" {
 			share.Title = title
+		}
+		if coverImage := strings.TrimSpace(req.CoverImage); coverImage != "" {
+			share.CoverImage = coverImage
 		}
 		if articleHTML != "" {
 			share.ArticleHTML = articleHTML

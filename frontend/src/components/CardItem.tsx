@@ -23,6 +23,7 @@ import { enumLabel, statusLabel, cardTypeLabel } from '../utils/cardEnumLabels';
 import { horizonLabel } from '../utils/triage';
 import { applyStepToggleWithCompletion } from '../utils/boardUtils';
 import { useLocale } from '../i18n';
+import '../styles/cover-image.css';
 
 export interface CardItemProps {
   card: Card;
@@ -73,6 +74,7 @@ export const CardItem: React.FC<CardItemProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
+  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
   const celebrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -253,6 +255,19 @@ export const CardItem: React.FC<CardItemProps> = ({
         cursor: isDragging ? 'grabbing' : 'grab',
       }}
     >
+      {density === 'comfortable' && card.cover_image && failedCoverUrl !== card.cover_image && (
+        <div className="card-cover-wrap">
+          <img
+            src={card.cover_image}
+            alt={card.title || t('cards.modal.coverAlt')}
+            className="card-cover-img"
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setFailedCoverUrl(card.cover_image || null)}
+          />
+        </div>
+      )}
+
       {/* ① Meta Row */}
       <div className="card-top" style={{ gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>

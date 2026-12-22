@@ -264,3 +264,33 @@ label {
   color: #fcd34d;
   margin-bottom: 6px;
 }
+.cover-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.cover-thumb {
+  width: 68px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  flex-shrink: 0;
+}
+.cover-remove-btn {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.cover-remove-btn:hover {
+  color: var(--text-main);
+  border-color: var(--text-dim);
+}

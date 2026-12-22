@@ -20,7 +20,7 @@ func scanCapture(row rowScanner) (port.Capture, error) {
 	err := row.Scan(
 		&c.ID, &c.Kind, &c.SourceURL, &c.NormalizedURL, &c.SourceChannel,
 		&c.Title, &c.Description, &c.Text, &c.Caption, &c.Transcript,
-		&c.ImageDigest, &c.ArticleHTML, &truncatedInt, &notesJSON, &created,
+		&c.ImageDigest, &c.CoverImage, &c.ArticleHTML, &truncatedInt, &notesJSON, &created,
 	)
 	if err != nil {
 		return port.Capture{}, err
@@ -37,7 +37,7 @@ func scanCapture(row rowScanner) (port.Capture, error) {
 	return c, nil
 }
 
-const captureSelectCols = "id, kind, source_url, normalized_url, source_channel, title, description, text, caption, transcript, image_digest, article_html, article_truncated, notes, created_at"
+const captureSelectCols = "id, kind, source_url, normalized_url, source_channel, title, description, text, caption, transcript, image_digest, cover_image, article_html, article_truncated, notes, created_at"
 
 func (s *Store) CreateCapture(ctx context.Context, c port.Capture) (port.Capture, error) {
 	ts := now()
@@ -63,8 +63,8 @@ func (s *Store) CreateCapture(ctx context.Context, c port.Capture) (port.Capture
 		truncInt = 1
 	}
 	res, err := s.db.ExecContext(ctx,
-		"INSERT INTO captures (kind, source_url, normalized_url, source_channel, title, description, text, caption, transcript, image_digest, article_html, article_truncated, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		c.Kind, c.SourceURL, normURL, sourceChannel, c.Title, c.Description, c.Text, c.Caption, c.Transcript, c.ImageDigest, c.ArticleHTML, truncInt, notesJSON, ts)
+		"INSERT INTO captures (kind, source_url, normalized_url, source_channel, title, description, text, caption, transcript, image_digest, cover_image, article_html, article_truncated, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		c.Kind, c.SourceURL, normURL, sourceChannel, c.Title, c.Description, c.Text, c.Caption, c.Transcript, c.ImageDigest, c.CoverImage, c.ArticleHTML, truncInt, notesJSON, ts)
 	if err != nil {
 		if isUniqueConstraint(err) {
 			return port.Capture{}, fmt.Errorf("%w: %v", port.ErrConflict, err)
@@ -159,8 +159,8 @@ func (s *Store) UpdateCapture(ctx context.Context, c port.Capture) (port.Capture
 		truncInt = 1
 	}
 	res, err := s.db.ExecContext(ctx,
-		"UPDATE captures SET kind = ?, source_url = ?, normalized_url = ?, title = ?, description = ?, text = ?, caption = ?, transcript = ?, image_digest = ?, article_html = ?, article_truncated = ?, notes = ? WHERE id = ?",
-		c.Kind, c.SourceURL, normURL, c.Title, c.Description, c.Text, c.Caption, c.Transcript, c.ImageDigest, c.ArticleHTML, truncInt, notesJSON, c.ID)
+		"UPDATE captures SET kind = ?, source_url = ?, normalized_url = ?, title = ?, description = ?, text = ?, caption = ?, transcript = ?, image_digest = ?, cover_image = ?, article_html = ?, article_truncated = ?, notes = ? WHERE id = ?",
+		c.Kind, c.SourceURL, normURL, c.Title, c.Description, c.Text, c.Caption, c.Transcript, c.ImageDigest, c.CoverImage, c.ArticleHTML, truncInt, notesJSON, c.ID)
 	if err != nil {
 		if isUniqueConstraint(err) {
 			return port.Capture{}, fmt.Errorf("%w: %v", port.ErrConflict, err)

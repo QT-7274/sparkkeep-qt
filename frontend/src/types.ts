@@ -65,6 +65,7 @@ export interface Capture {
   caption?: string;
   transcript?: string;
   image_digest?: string;
+  cover_image?: string;
   article_html?: string;
   article_truncated?: boolean;
   normalized_url?: string;
@@ -81,6 +82,7 @@ export interface Card {
   status: 'inbox' | 'researching' | 'review' | 'to-do' | 'in-progress' | 'done' | 'shelved' | 'dismissed';
   source_url: string;
   source_note: string;
+  cover_image?: string;
   tags: string[];
   references?: Reference[];
   type?: CardType | string;

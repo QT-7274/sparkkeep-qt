@@ -79,5 +79,68 @@ function loadExtractor(html, url) {
   check('small payload untouched', fitSmall.payload.article_html === '<p>ok</p>' && !fitSmall.payload.article_truncated);
 }
 
+// 6. Cover image extraction: WeChat, Zhihu, X, Generic, relative URL, filtering.
+{
+  // WeChat: og:image first
+  const wxOg = loadExtractor(
+    '<html><head><meta property="og:image" content="https://mmbiz.qpic.cn/og.jpg"></head><body><div id="js_content"><p>hello</p><img data-src="https://mmbiz.qpic.cn/body.jpg" width="800" height="450"></div></body></html>',
+    'https://mp.weixin.qq.com/s?__biz=123'
+  ).__sparkkeepExtractArticle();
+  check('wechat prefers og:image', wxOg.coverImage === 'https://mmbiz.qpic.cn/og.jpg', wxOg.coverImage);
+
+  // WeChat: fallback to #js_content data-src
+  const wxBody = loadExtractor(
+    '<html><body><div id="js_content"><p>hello</p><img data-src="https://mmbiz.qpic.cn/small.png" width="40" height="40"><img data-src="https://mmbiz.qpic.cn/body.jpg" width="800" height="450"></div></body></html>',
+    'https://mp.weixin.qq.com/s?__biz=123'
+  ).__sparkkeepExtractArticle();
+  check('wechat falls back to #js_content large data-src', wxBody.coverImage === 'https://mmbiz.qpic.cn/body.jpg', wxBody.coverImage);
+
+  // Zhihu: og:image, else .TitleImage, else body data-actualsrc
+  const zhTitle = loadExtractor(
+    '<html><body><img class="TitleImage" data-original="https://picx.zhimg.com/title.jpg" width="900" height="500"><div class="Post-RichText"><p>text</p></div></body></html>',
+    'https://zhuanlan.zhihu.com/p/12345'
+  ).__sparkkeepExtractArticle();
+  check('zhihu picks TitleImage when no og:image', zhTitle.coverImage === 'https://picx.zhimg.com/title.jpg', zhTitle.coverImage);
+
+  const zhBody = loadExtractor(
+    '<html><body><div class="Post-RichText"><p>text</p><img data-actualsrc="https://picx.zhimg.com/body.jpg" width="600" height="400"></div></body></html>',
+    'https://zhuanlan.zhihu.com/p/12345'
+  ).__sparkkeepExtractArticle();
+  check('zhihu falls back to body data-actualsrc', zhBody.coverImage === 'https://picx.zhimg.com/body.jpg', zhBody.coverImage);
+
+  // X: text-only tweet returns empty even if og:image is avatar
+  const xTextOnly = loadExtractor(
+    '<html><head><meta property="og:image" content="https://pbs.twimg.com/profile_images/1/avatar.jpg"></head><body><article data-testid="tweet"><div data-testid="User-Name"><a href="/alice"><span>alice</span></a></div><a href="/alice/status/10"><time>t</time></a><div data-testid="tweetText">Pure text tweet</div><img src="https://pbs.twimg.com/profile_images/1/avatar.jpg"></article></body></html>',
+    'https://x.com/alice/status/10'
+  ).__sparkkeepExtractArticle();
+  check('x text-only tweet has no cover', xTextOnly.coverImage === '', xTextOnly.coverImage);
+
+  // X: tweet with media returns media URL
+  const xMedia = loadExtractor(
+    '<html><body><article data-testid="tweet"><div data-testid="User-Name"><a href="/alice"><span>alice</span></a></div><a href="/alice/status/11"><time>t</time></a><div data-testid="tweetText">Photo tweet</div><img src="https://pbs.twimg.com/media/AbCdEf.jpg" width="1200" height="675"></article></body></html>',
+    'https://x.com/alice/status/11'
+  ).__sparkkeepExtractArticle();
+  check('x media tweet extracts media url', xMedia.coverImage === 'https://pbs.twimg.com/media/AbCdEf.jpg', xMedia.coverImage);
+
+  // Generic: relative og:image resolved against location.href
+  const genRel = loadExtractor(
+    '<html><head><meta property="og:image" content="/img/hero.webp"></head><body><article><p>hello</p></article></body></html>',
+    'https://example.com/blog/post-1'
+  ).__sparkkeepExtractArticle();
+  check('generic resolves relative og:image', genRel.coverImage === 'https://example.com/img/hero.webp', genRel.coverImage);
+
+  // Generic: filters out data:, small images, and avatars/logos in body fallback
+  const genFilter = loadExtractor(
+    '<html><body><article><p>hello</p>' +
+    '<img src="data:image/png;base64,iVBORw0KGgo=">' +
+    '<img src="https://example.com/icon.png" width="64" height="64">' +
+    '<img class="author-avatar" src="https://example.com/pic1.jpg" width="400" height="400">' +
+    '<img src="/uploads/real-hero.jpg" width="800" height="420">' +
+    '</article></body></html>',
+    'https://example.com/blog/post-2'
+  ).__sparkkeepExtractArticle();
+  check('generic filters data/small/avatar and picks real hero', genFilter.coverImage === 'https://example.com/uploads/real-hero.jpg', genFilter.coverImage);
+}
+
 console.log(failures ? failures + ' failure(s)' : 'ALL PASS');
 process.exit(failures ? 1 : 0);

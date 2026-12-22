@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -410,5 +411,85 @@ func TestClipperLegacyCardWithoutCapture(t *testing.T) {
 	look2, err := core.New(ctx, st, config.Config{}, nil).LookupCaptureByURL(ctx, legacyURL)
 	if err != nil || !look2.Found || look2.CaptureID != *got.CaptureID || look2.CardID != card.ID || !look2.HasArticle {
 		t.Fatalf("lookup after backfill = %+v err=%v", look2, err)
+	}
+}
+
+func TestCoverImageCaptureUpdateAndPatch(t *testing.T) {
+	h, st := testHandler(t, t.TempDir())
+	ctx := t.Context()
+
+	// 1. Capture with valid cover_image persists on both card and capture.
+	created := clipperPost(t, h, `{"url":"https://cover.example.com/p1","title":"Cover 1","cover_image":"https://cdn.example.com/hero1.jpg","article_html":"<article><p>Body 1</p></article>"}`)
+	ids := clipperIDs(created["card_ids"])
+	if len(ids) != 1 {
+		t.Fatalf("card_ids = %v, want 1 card", created["card_ids"])
+	}
+	card, err := st.GetCard(ctx, ids[0])
+	if err != nil {
+		t.Fatalf("GetCard: %v", err)
+	}
+	if card.CoverImage != "https://cdn.example.com/hero1.jpg" {
+		t.Fatalf("card.CoverImage = %q, want https://cdn.example.com/hero1.jpg", card.CoverImage)
+	}
+	capRec, err := st.GetCapture(ctx, *card.CaptureID)
+	if err != nil {
+		t.Fatalf("GetCapture: %v", err)
+	}
+	if capRec.CoverImage != "https://cdn.example.com/hero1.jpg" {
+		t.Fatalf("capRec.CoverImage = %q, want https://cdn.example.com/hero1.jpg", capRec.CoverImage)
+	}
+
+	// 2. duplicate_mode=update does NOT overwrite an existing card cover_image.
+	_ = clipperPost(t, h, `{"url":"https://cover.example.com/p1","cover_image":"https://cdn.example.com/hero2.jpg","article_html":"<article><p>Updated body</p></article>","duplicate_mode":"update","reanalyze":false}`)
+	cardAfter, err := st.GetCard(ctx, card.ID)
+	if err != nil {
+		t.Fatalf("GetCard after update: %v", err)
+	}
+	if cardAfter.CoverImage != "https://cdn.example.com/hero1.jpg" {
+		t.Fatalf("existing card.CoverImage was overwritten: got %q, want hero1.jpg", cardAfter.CoverImage)
+	}
+
+	// 3. PATCH /api/v1/cards/:id rejects invalid URLs, allows valid URL, and clears on empty string.
+	patchReq := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("PATCH", fmt.Sprintf("/api/v1/cards/%d", card.ID), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := patchReq(`{"cover_image":"javascript:alert(1)"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH javascript: status = %d, want 400 (%s)", rec.Code, rec.Body.String())
+	}
+	if rec := patchReq(`{"cover_image":"data:image/png;base64,abc"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH data: status = %d, want 400 (%s)", rec.Code, rec.Body.String())
+	}
+	if rec := patchReq(`{"cover_image":"https://cdn.example.com/manual.png"}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH valid cover: status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	cardManual, _ := st.GetCard(ctx, card.ID)
+	if cardManual.CoverImage != "https://cdn.example.com/manual.png" {
+		t.Fatalf("card.CoverImage after valid PATCH = %q, want manual.png", cardManual.CoverImage)
+	}
+	if rec := patchReq(`{"cover_image":""}`); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH clear cover: status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	cardCleared, _ := st.GetCard(ctx, card.ID)
+	if cardCleared.CoverImage != "" {
+		t.Fatalf("card.CoverImage after clear PATCH = %q, want empty", cardCleared.CoverImage)
+	}
+
+	// 4. Now that the card has no cover_image, duplicate_mode=update fills it.
+	_ = clipperPost(t, h, `{"url":"https://cover.example.com/p1","cover_image":"https://cdn.example.com/refilled.jpg","article_html":"<article><p>Updated body 2</p></article>","duplicate_mode":"update","reanalyze":false}`)
+	cardRefilled, _ := st.GetCard(ctx, card.ID)
+	if cardRefilled.CoverImage != "https://cdn.example.com/refilled.jpg" {
+		t.Fatalf("card.CoverImage after empty update = %q, want refilled.jpg", cardRefilled.CoverImage)
+	}
+
+	// 5. Invalid cover_image on capture is silently dropped.
+	bad := clipperPost(t, h, `{"url":"https://cover.example.com/p2","title":"Bad Cover","cover_image":"javascript:alert(1)","article_html":"<article><p>Body 2</p></article>"}`)
+	badIDs := clipperIDs(bad["card_ids"])
+	badCard, _ := st.GetCard(ctx, badIDs[0])
+	if badCard.CoverImage != "" {
+		t.Fatalf("badCard.CoverImage = %q, want empty", badCard.CoverImage)
 	}
 }

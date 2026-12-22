@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import '../../styles/cover-image.css';
 import {
   AlertTriangle,
   ChevronDown,
@@ -79,6 +80,7 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
 }) => {
   const ref = useRef<HTMLElement>(null);
   const { t, tp } = useLocale();
+  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
   const drag = useRef<{
     id: number;
     x0: number;
@@ -288,6 +290,18 @@ export const SwipeCard: React.FC<SwipeCardProps> = ({
           <button type="button" className="deck-ribbon-btn" onClick={onRetryResearch}>
             <RefreshCw size={11} /> {t('cards.swipe.retry')}
           </button>
+        </div>
+      )}
+
+      {card.cover_image && failedCoverUrl !== card.cover_image && (
+        <div className="deck-card-cover-wrap">
+          <img
+            src={card.cover_image}
+            alt={card.title || t('cards.modal.coverAlt')}
+            className="deck-card-cover-img"
+            referrerPolicy="no-referrer"
+            onError={() => setFailedCoverUrl(card.cover_image || null)}
+          />
         </div>
       )}
 

@@ -22,6 +22,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"sparkkeep/internal/netguard"
+	"sparkkeep/internal/urlnorm"
 )
 
 // Kind classifies what the user handed us. Recognize sets text/link; the
@@ -49,6 +50,7 @@ type Share struct {
 	URL                 string
 	Caption             string
 	Title               string // optional override from browser clipper
+	CoverImage          string // optional cover/hero image URL from browser clipper
 	ArticleHTML         string // sanitized later; clipped article body from extension
 	ArticleTruncated    bool   // true if clipper pre-trimmed payload
 	DuplicateMode       string // "", "auto", "update", or "new"
@@ -68,6 +70,7 @@ type Fetched struct {
 	Caption          string
 	Transcript       string
 	ImageDigest      string
+	CoverImage       string
 	ArticleHTML      string
 	ArticleTruncated bool
 	Files            []File
@@ -97,6 +100,10 @@ var (
 	ogDescRe2       = regexp.MustCompile(`(?is)<meta[^>]*content=["']([^"']*)["'][^>]*property=["']og:description["']`)
 	twDescRe        = regexp.MustCompile(`(?is)<meta[^>]*name=["']twitter:description["'][^>]*content=["']([^"']*)["']`)
 	twDescRe2       = regexp.MustCompile(`(?is)<meta[^>]*content=["']([^"']*)["'][^>]*name=["']twitter:description["']`)
+	ogImageRe       = regexp.MustCompile(`(?is)<meta[^>]*(?:property|name)=["']og:image["'][^>]*content=["']([^"']*)["']`)
+	ogImageRe2      = regexp.MustCompile(`(?is)<meta[^>]*content=["']([^"']*)["'][^>]*(?:property|name)=["']og:image["']`)
+	twImageRe       = regexp.MustCompile(`(?is)<meta[^>]*(?:name|property)=["']twitter:image["'][^>]*content=["']([^"']*)["']`)
+	twImageRe2      = regexp.MustCompile(`(?is)<meta[^>]*content=["']([^"']*)["'][^>]*(?:name|property)=["']twitter:image["']`)
 	mediaRe         = regexp.MustCompile(`(?i)(youtube|youtu\.be|instagram|facebook)`)
 	gatedRe         = regexp.MustCompile(`(?i)(instagram\.com|facebook\.com|twitter\.com|x\.com|threads\.net)`)
 	ytdlpBin        = "yt-dlp"
@@ -151,17 +158,17 @@ func Recognize(raw string) Share {
 // zeros without touching chromedp, so a lightweight deploy (no chromium in
 // the image) can never exec Chrome. An empty title and text means "nothing
 // usable" to callers.
-func (c Capture) headless(ctx context.Context, targetURL string) (title, desc, text string) {
+func (c Capture) headless(ctx context.Context, targetURL string) (title, desc, text, coverImage string) {
 	if !c.HeadlessEnabled {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, headlessTimeout)
 	defer cancel()
-	title, desc, text, err := HeadlessExtract(ctx, targetURL, c.ChromeBin)
+	title, desc, text, coverImage, err := HeadlessExtractMeta(ctx, targetURL, c.ChromeBin)
 	if err != nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
-	return title, desc, text
+	return title, desc, text, coverImage
 }
 
 // Fetch returns a Fetched for the given share. It NEVER returns a hard
@@ -190,8 +197,12 @@ func (c Capture) fetch(ctx context.Context, share Share) Fetched {
 
 	// For known gated platforms (Instagram, Twitter/X, etc.), try headless browser first
 	if isGatedDomain(share.URL) {
-		if title, desc, text := c.headless(ctx, share.URL); title != "" || text != "" {
-			return applyHeadless(f, title, desc, text)
+		if title, desc, text, cover := c.headless(ctx, share.URL); title != "" || text != "" {
+			f = applyHeadless(f, title, desc, text)
+			if cover != "" {
+				f.CoverImage = cover
+			}
+			return f
 		}
 	}
 
@@ -200,8 +211,11 @@ func (c Capture) fetch(ctx context.Context, share Share) Fetched {
 
 	// If standard fetch was blocked or insufficient, fall back to headless browser
 	if needsHeadlessFallback(share, f) {
-		if title, desc, text := c.headless(ctx, share.URL); title != "" || text != "" {
+		if title, desc, text, cover := c.headless(ctx, share.URL); title != "" || text != "" {
 			f = applyHeadless(f, title, desc, text)
+			if cover != "" {
+				f.CoverImage = cover
+			}
 			f.Err = nil
 		}
 	}
@@ -250,6 +264,7 @@ func httpFetchWithContext(ctx context.Context, share Share, f Fetched) Fetched {
 	html := string(body)
 	f.Title = extractTitle(html)
 	f.Description = extractDescription(html)
+	f.CoverImage = extractCoverImage(html, share.URL)
 	f.Text = strings.TrimSpace(stripTagsAndCondense(html))
 	return f
 }
@@ -295,8 +310,12 @@ func (c Capture) MediaMeta(share Share) Fetched {
 			}
 		}
 		// Fallback to headless browser if yt-dlp failed (no-op when disabled)
-		if title, desc, text := c.headless(context.Background(), share.URL); title != "" || text != "" {
-			return applyHeadless(f, title, desc, text)
+		if title, desc, text, cover := c.headless(context.Background(), share.URL); title != "" || text != "" {
+			f = applyHeadless(f, title, desc, text)
+			if cover != "" {
+				f.CoverImage = cover
+			}
+			return f
 		}
 		f.Err = fmt.Errorf("capture: yt-dlp: %w", err)
 		return f
@@ -325,8 +344,15 @@ func (c Capture) MediaMeta(share Share) Fetched {
 // HeadlessExtract loads targetURL in a headless browser via chromedp and
 // extracts the rendered title, meta description, and innerText.
 func HeadlessExtract(ctx context.Context, targetURL string, chromeBin ...string) (title string, desc string, text string, err error) {
+	title, desc, text, _, err = HeadlessExtractMeta(ctx, targetURL, chromeBin...)
+	return title, desc, text, err
+}
+
+// HeadlessExtractMeta loads targetURL in a headless browser via chromedp and
+// extracts the rendered title, meta description, innerText, and cover image URL.
+func HeadlessExtractMeta(ctx context.Context, targetURL string, chromeBin ...string) (title string, desc string, text string, coverImage string, err error) {
 	if err := netguard.ValidateURL(ctx, targetURL); err != nil {
-		return "", "", "", fmt.Errorf("capture: headless %s: %w", targetURL, err)
+		return "", "", "", "", fmt.Errorf("capture: headless %s: %w", targetURL, err)
 	}
 
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
@@ -355,21 +381,24 @@ func HeadlessExtract(ctx context.Context, targetURL string, chromeBin ...string)
 	var renderedTitle string
 	var renderedText string
 	var metaDesc string
+	var rawCover string
 
 	tasks := chromedp.Tasks{
 		chromedp.Navigate(targetURL),
 		chromedp.Sleep(1 * time.Second),
 		chromedp.Title(&renderedTitle),
 		chromedp.Evaluate(`document.querySelector('meta[name="description"]')?.getAttribute('content') || document.querySelector('meta[property="og:description"]')?.getAttribute('content') || ''`, &metaDesc),
+		chromedp.Evaluate(`document.querySelector('meta[property="og:image"]')?.getAttribute('content') || document.querySelector('meta[name="twitter:image"]')?.getAttribute('content') || ''`, &rawCover),
 		chromedp.Evaluate(`document.body ? document.body.innerText : ''`, &renderedText),
 	}
 
 	if err := chromedp.Run(taskCtx, tasks); err != nil {
-		return "", "", "", fmt.Errorf("capture: headless %s: %w", targetURL, err)
+		return "", "", "", "", fmt.Errorf("capture: headless %s: %w", targetURL, err)
 	}
 
 	renderedText = strings.TrimSpace(stripTagsAndCondense(renderedText))
-	return strings.TrimSpace(renderedTitle), strings.TrimSpace(metaDesc), renderedText, nil
+	cover := urlnorm.NormalizeCoverImageURL(rawCover, targetURL)
+	return strings.TrimSpace(renderedTitle), strings.TrimSpace(metaDesc), renderedText, cover, nil
 }
 
 func isGatedDomain(rawURL string) bool {
@@ -431,6 +460,19 @@ func extractTitle(doc string) string {
 // then the standard description/summary, then the Twitter card.
 func extractDescription(doc string) string {
 	return metaContent(doc, ogDescRe, ogDescRe2, descRe, descRe2, twDescRe, twDescRe2)
+}
+
+// extractCoverImage checks og:image then twitter:image and returns the first
+// valid http(s) URL resolved against baseURL.
+func extractCoverImage(doc, baseURL string) string {
+	for _, re := range []*regexp.Regexp{ogImageRe, ogImageRe2, twImageRe, twImageRe2} {
+		if m := re.FindStringSubmatch(doc); m != nil {
+			if v := urlnorm.NormalizeCoverImageURL(cleanMeta(m[1]), baseURL); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
 }
 
 // metaContent returns the first non-empty content= value from the given

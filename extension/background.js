@@ -77,6 +77,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     payload.title = info.selectionText || info.linkUrl;
   } else if (info.menuItemId === 'sparkkeep-save-page' && tab && tab.id) {
     const article = await extractArticle(tab.id);
+    if (article && article.coverImage) {
+      payload.cover_image = article.coverImage;
+    }
     if (article && article.html && !article.qualityWarning) {
       payload.article_html = article.html;
       payload.article_truncated = Boolean(article.truncated);

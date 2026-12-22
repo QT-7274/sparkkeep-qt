@@ -76,3 +76,46 @@ func Normalize(rawURL string) string {
 
 	return u.String()
 }
+
+// MaxCoverImageURLLen is the maximum allowed length (in bytes) of a cover image URL.
+const MaxCoverImageURLLen = 2048
+
+// NormalizeCoverImageURL validates and resolves a cover image URL.
+// It trims whitespace, resolves relative URLs against baseURL when provided,
+// accepts only http:// or https:// URLs with a non-empty host, and rejects
+// URLs longer than MaxCoverImageURLLen bytes. Invalid inputs return "".
+func NormalizeCoverImageURL(rawURL, baseURL string) string {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" || len(rawURL) > MaxCoverImageURLLen {
+		return ""
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	if u.Scheme == "" {
+		baseStr := strings.TrimSpace(baseURL)
+		if baseStr == "" {
+			return ""
+		}
+		base, berr := url.Parse(baseStr)
+		if berr != nil {
+			return ""
+		}
+		baseScheme := strings.ToLower(base.Scheme)
+		if (baseScheme != "http" && baseScheme != "https") || base.Hostname() == "" {
+			return ""
+		}
+		u = base.ResolveReference(u)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Hostname() == "" {
+		return ""
+	}
+	u.Scheme = scheme
+	resolved := u.String()
+	if len(resolved) > MaxCoverImageURLLen {
+		return ""
+	}
+	return resolved
+}

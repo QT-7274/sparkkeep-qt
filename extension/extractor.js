@@ -3,6 +3,8 @@
 (function () {
   const MAX_HTML_BYTES = 750000; // Keeps total JSON payload safely <= 900 KB (under Makers 1 MB edge limit)
   const MAX_DATA_IMAGE_BYTES = 8192;
+  const MAX_COVER_URL_LEN = 2048;
+  const MIN_COVER_DIM = 200;
 
   const REMOVE_SELECTOR = [
     'script', 'style', 'noscript', 'iframe', 'object', 'embed', 'form',
@@ -92,6 +94,143 @@
   function meta(name) {
     const el = document.querySelector(`meta[name="${name}"], meta[property="${name}"], meta[property="og:${name}"]`);
     return el ? (el.getAttribute('content') || '').trim() : '';
+  }
+
+  function normalizeCoverUrl(raw) {
+    if (!raw) return '';
+    const trimmed = String(raw).trim();
+    if (!trimmed || trimmed.length > MAX_COVER_URL_LEN) return '';
+    if (/^(data|javascript|file|blob|vbscript):/i.test(trimmed)) return '';
+    try {
+      const parsed = new URL(trimmed, location.href);
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+        return '';
+      }
+      if (parsed.href.length > MAX_COVER_URL_LEN) return '';
+      return parsed.href;
+    } catch {
+      return '';
+    }
+  }
+
+  function measurableDim(img, axis) {
+    const attrName = axis === 'w' ? 'width' : 'height';
+    const natName = axis === 'w' ? 'naturalWidth' : 'naturalHeight';
+    const nat = Number(img[natName]) || 0;
+    if (nat > 0) return nat;
+    const attrRaw = img.getAttribute(attrName);
+    if (attrRaw != null && /^\d+(?:\.\d+)?(?:px)?$/i.test(String(attrRaw).trim())) {
+      const parsed = parseFloat(String(attrRaw).trim());
+      if (parsed > 0) return parsed;
+    }
+    const prop = Number(img[attrName]) || 0;
+    if (prop > 0) return prop;
+    if (typeof img.getBoundingClientRect === 'function') {
+      const rect = img.getBoundingClientRect();
+      const val = axis === 'w' ? rect.width : rect.height;
+      if (val > 0) return val;
+    }
+    return 0;
+  }
+
+  function isLikelyNonCoverImage(img, resolvedUrl) {
+    const urlLower = resolvedUrl.toLowerCase();
+    if (
+      urlLower.includes('/profile_images/') ||
+      urlLower.includes('/emoji/') ||
+      urlLower.includes('twemoji') ||
+      urlLower.includes('favicon') ||
+      /(?:^|[\/._-])(avatar|logo|icon|emoji|badge|spinner|pixel|tracking|1x1)(?:$|[\/._-])/i.test(urlLower)
+    ) {
+      return true;
+    }
+    if (img) {
+      const hint = [
+        img.getAttribute('class') || '',
+        img.getAttribute('id') || '',
+        img.getAttribute('alt') || '',
+      ].join(' ');
+      if (/(?:^|[\s_-])(avatar|logo|icon|emoji|badge|favicon|spinner|tracking|pixel)(?:$|[\s_-])/i.test(hint)) {
+        return true;
+      }
+      const w = measurableDim(img, 'w');
+      const h = measurableDim(img, 'h');
+      if ((w > 0 && w < MIN_COVER_DIM) || (h > 0 && h < MIN_COVER_DIM)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function extractImageCandidate(img, attrOrder) {
+    if (!img) return '';
+    for (const attr of attrOrder) {
+      const raw = img.getAttribute(attr);
+      if (!raw) continue;
+      const url = normalizeCoverUrl(raw);
+      if (!url) continue;
+      if (isLikelyNonCoverImage(img, url)) continue;
+      return url;
+    }
+    return '';
+  }
+
+  function pickFirstLargeImage(container, attrOrder) {
+    if (!container || typeof container.querySelectorAll !== 'function') return '';
+    const imgs = container.querySelectorAll('img');
+    for (const img of imgs) {
+      const url = extractImageCandidate(img, attrOrder);
+      if (url) return url;
+    }
+    return '';
+  }
+
+  function extractMetaCover(selectors) {
+    for (const sel of selectors) {
+      const els = document.querySelectorAll(sel);
+      for (const el of els) {
+        const raw = el.tagName === 'LINK' ? el.getAttribute('href') : el.getAttribute('content');
+        const url = normalizeCoverUrl(raw);
+        if (url) return url;
+      }
+    }
+    return '';
+  }
+
+  function extractCoverImage(host, adapter, pickedRoot) {
+    if (host === 'mp.weixin.qq.com' || adapter === 'wechat') {
+      const og = extractMetaCover(['meta[property="og:image"]', 'meta[name="og:image"]']);
+      if (og) return og;
+      const body = document.querySelector('#js_content') || pickedRoot;
+      return pickFirstLargeImage(body, ['data-src', 'data-original', 'src']);
+    }
+    if (host === 'zhihu.com' || host.endsWith('.zhihu.com') || (adapter && adapter.startsWith('zhihu'))) {
+      const og = extractMetaCover(['meta[property="og:image"]', 'meta[name="og:image"]']);
+      if (og) return og;
+      const titleImg = document.querySelector('img.TitleImage, .TitleImage img');
+      const titleCand = extractImageCandidate(titleImg, ['data-actualsrc', 'data-original', 'src']);
+      if (titleCand) return titleCand;
+      return pickFirstLargeImage(pickedRoot, ['data-actualsrc', 'data-original', 'data-src', 'src']);
+    }
+    if (host === 'x.com' || host === 'twitter.com' || host.endsWith('.x.com') || host.endsWith('.twitter.com') || adapter === 'x-thread') {
+      // Only take tweet media images; exclude avatars/emojis; text-only tweets return "".
+      if (!pickedRoot) return '';
+      const imgs = pickedRoot.querySelectorAll('img');
+      for (const img of imgs) {
+        const url = extractImageCandidate(img, ['src']);
+        if (url) return url;
+      }
+      return '';
+    }
+    const metaCover = extractMetaCover([
+      'meta[property="og:image"]',
+      'meta[name="og:image"]',
+      'meta[name="twitter:image"]',
+      'meta[property="twitter:image"]',
+      'link[rel="image_src"]',
+    ]);
+    if (metaCover) return metaCover;
+    return pickFirstLargeImage(pickedRoot, ['data-actualsrc', 'data-original', 'data-src', 'data-lazy-src', 'src']);
   }
 
   function extractWeChat() {
@@ -427,6 +566,7 @@
         picked = { root, title, adapter: 'generic', prebuilt: false };
       }
 
+      const coverImage = extractCoverImage(host, picked.adapter, picked.root);
       const cleaned = cleanClone(picked.root, Boolean(picked.prebuilt));
       const text = (cleaned.innerText || cleaned.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
       const { html, truncated, imageCount } = serializeBounded(cleaned, MAX_HTML_BYTES);
@@ -436,6 +576,7 @@
       return {
         title: (picked.title || document.title || '').trim(),
         url: location.href,
+        coverImage,
         html,
         text: text.slice(0, 600),
         charCount: count,
@@ -449,6 +590,7 @@
       return {
         title: document.title || '',
         url: location.href,
+        coverImage: '',
         html: '',
         text: '',
         charCount: 0,

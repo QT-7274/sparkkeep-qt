@@ -363,6 +363,7 @@ type Card struct {
 	Status             string      `json:"status"`
 	SourceURL          string      `json:"source_url"`
 	SourceNote         string      `json:"source_note"`
+	CoverImage         string      `json:"cover_image"`
 	Tags               []string    `json:"tags"`
 	References         []Reference `json:"references"`
 	Type               string      `json:"type"`
@@ -449,6 +450,7 @@ type Capture struct {
 	Caption          string    `json:"caption"`
 	Transcript       string    `json:"transcript"`
 	ImageDigest      string    `json:"image_digest"`
+	CoverImage       string    `json:"cover_image,omitempty"`
 	ArticleHTML      string    `json:"article_html,omitempty"`
 	ArticleTruncated bool      `json:"article_truncated,omitempty"`
 	NormalizedURL    string    `json:"normalized_url,omitempty"`
@@ -743,6 +745,7 @@ type CardPatch struct {
 	CompletedActions    *[]string
 	AnalysisFailed      *bool
 	SourceURL           *string
+	CoverImage          *string
 	CaptureID           *int64
 	References          *[]Reference
 	Type                *string

@@ -540,3 +540,45 @@ func TestHeadlessExtractRefusesMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractCoverImage(t *testing.T) {
+	base := "https://blog.example.com/posts/hello"
+	cases := []struct {
+		name string
+		html string
+		want string
+	}{
+		{
+			name: "og:image property before content",
+			html: `<meta property="og:image" content="https://cdn.example.com/hero.jpg?a=1&amp;b=2">`,
+			want: "https://cdn.example.com/hero.jpg?a=1&b=2",
+		},
+		{
+			name: "og:image content before property single quotes",
+			html: `<meta content='/assets/cover.png' property='og:image'>`,
+			want: "https://blog.example.com/assets/cover.png",
+		},
+		{
+			name: "twitter:image fallback",
+			html: `<meta name="twitter:image" content="//img.example.com/tw.webp">`,
+			want: "https://img.example.com/tw.webp",
+		},
+		{
+			name: "invalid og:image falls back to twitter:image",
+			html: `<meta property="og:image" content="data:image/png;base64,abc"><meta content="https://img.example.com/tw.jpg" name="twitter:image">`,
+			want: "https://img.example.com/tw.jpg",
+		},
+		{
+			name: "javascript scheme rejected",
+			html: `<meta property="og:image" content="javascript:alert(1)">`,
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := extractCoverImage(tc.html, base); got != tc.want {
+				t.Errorf("extractCoverImage() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

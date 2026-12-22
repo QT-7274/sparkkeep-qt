@@ -1,6 +1,9 @@
 package urlnorm
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNormalize(t *testing.T) {
 	cases := []struct {
@@ -49,6 +52,36 @@ func TestNormalize(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Normalize(tc.in); got != tc.want {
 				t.Errorf("Normalize(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNormalizeCoverImageURL(t *testing.T) {
+	tooLong := "https://example.com/" + strings.Repeat("a", MaxCoverImageURLLen)
+	cases := []struct {
+		name string
+		raw  string
+		base string
+		want string
+	}{
+		{name: "https absolute", raw: "  https://cdn.example.com/hero.jpg?w=1200  ", want: "https://cdn.example.com/hero.jpg?w=1200"},
+		{name: "http absolute uppercase scheme", raw: "HTTP://cdn.example.com/a.png", want: "http://cdn.example.com/a.png"},
+		{name: "relative path with base", raw: "/images/hero.webp", base: "https://blog.example.com/posts/1", want: "https://blog.example.com/images/hero.webp"},
+		{name: "protocol relative with base", raw: "//cdn.example.com/hero.jpg", base: "https://blog.example.com/posts/1", want: "https://cdn.example.com/hero.jpg"},
+		{name: "relative without base rejected", raw: "/images/hero.webp", base: "", want: ""},
+		{name: "protocol relative without base rejected", raw: "//cdn.example.com/hero.jpg", base: "", want: ""},
+		{name: "data uri rejected", raw: "data:image/png;base64,iVBORw0KGgo=", base: "https://example.com", want: ""},
+		{name: "javascript uri rejected", raw: "javascript:alert(1)", base: "https://example.com", want: ""},
+		{name: "file uri rejected", raw: "file:///etc/passwd", base: "https://example.com", want: ""},
+		{name: "empty host rejected", raw: "https:///path/to/img.png", want: ""},
+		{name: "over 2048 rejected", raw: tooLong, want: ""},
+		{name: "empty rejected", raw: "   ", want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NormalizeCoverImageURL(tc.raw, tc.base); got != tc.want {
+				t.Errorf("NormalizeCoverImageURL(%q, %q) = %q, want %q", tc.raw, tc.base, got, tc.want)
 			}
 		})
 	}
