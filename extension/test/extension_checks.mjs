@@ -139,6 +139,25 @@ function loadExtractor(html, url) {
     '</article></body></html>',
     'https://example.com/blog/post-2'
   ).__sparkkeepExtractArticle();
+  // Generic: keyword-looking host names must not disqualify a body image
+  const genHost = loadExtractor(
+    '<html><body><article><p>hello</p>' +
+    '<img src="https://pixel.icon-cdn.example/uploads/photo.jpg" width="900" height="500">' +
+    '</article></body></html>',
+    'https://example.com/blog/post-3'
+  ).__sparkkeepExtractArticle();
+  check('generic keeps image on host containing pixel/icon', genHost.coverImage === 'https://pixel.icon-cdn.example/uploads/photo.jpg', genHost.coverImage);
+
+  // ...but keyword in the path is still filtered.
+  const genPath = loadExtractor(
+    '<html><body><article><p>hello</p>' +
+    '<img src="https://cdn.example.com/assets/site-logo.png" width="400" height="300">' +
+    '<img src="https://cdn.example.com/uploads/hero2.jpg" width="900" height="500">' +
+    '</article></body></html>',
+    'https://example.com/blog/post-4'
+  ).__sparkkeepExtractArticle();
+  check('generic still filters keyword in path', genPath.coverImage === 'https://cdn.example.com/uploads/hero2.jpg', genPath.coverImage);
+
   check('generic filters data/small/avatar and picks real hero', genFilter.coverImage === 'https://example.com/uploads/real-hero.jpg', genFilter.coverImage);
 }
 

@@ -264,7 +264,11 @@ func httpFetchWithContext(ctx context.Context, share Share, f Fetched) Fetched {
 	html := string(body)
 	f.Title = extractTitle(html)
 	f.Description = extractDescription(html)
-	f.CoverImage = extractCoverImage(html, share.URL)
+	baseURL := share.URL
+	if resp.Request != nil && resp.Request.URL != nil {
+		baseURL = resp.Request.URL.String()
+	}
+	f.CoverImage = extractCoverImage(html, baseURL)
 	f.Text = strings.TrimSpace(stripTagsAndCondense(html))
 	return f
 }
@@ -323,12 +327,16 @@ func (c Capture) MediaMeta(share Share) Fetched {
 	var meta struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
+		Thumbnail   string `json:"thumbnail"`
 	}
 	if err := json.Unmarshal(out, &meta); err != nil {
 		f.Err = fmt.Errorf("capture: yt-dlp JSON: %w", err)
 		return f
 	}
 	f.Title, f.Description = meta.Title, meta.Description
+	if f.CoverImage == "" {
+		f.CoverImage = urlnorm.NormalizeCoverImageURL(meta.Thumbnail, share.URL)
+	}
 	if embed := InstagramEmbedURL(share.URL); embed != "" && len(f.Files) == 0 {
 		caption, files := c.fetchInstagramEmbed(embed)
 		if caption != "" && f.Caption == "" {

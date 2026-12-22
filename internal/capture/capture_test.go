@@ -582,3 +582,52 @@ func TestExtractCoverImage(t *testing.T) {
 		})
 	}
 }
+
+func TestCoverImageResolvesAgainstFinalRedirectURL(t *testing.T) {
+	old := httpClient
+	httpClient = &http.Client{Timeout: 5 * time.Second, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		final, _ := http.NewRequest(http.MethodGet, "https://cdn.other-host.example/posts/final", nil)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/html"}},
+			Body:       io.NopCloser(strings.NewReader(`<html><head><title>Final</title><meta property="og:image" content="/img/hero.jpg"></head><body>content</body></html>`)),
+			Request:    final,
+		}, nil
+	})}
+	t.Cleanup(func() { httpClient = old })
+
+	f := Capture{}.Fetch(Share{Kind: KindLink, URL: "https://short.example/abc"})
+	if f.CoverImage != "https://cdn.other-host.example/img/hero.jpg" {
+		t.Fatalf("CoverImage = %q, want relative og:image resolved against post-redirect URL", f.CoverImage)
+	}
+}
+
+func TestMediaMetaThumbnailCoverImage(t *testing.T) {
+	cases := []struct {
+		name string
+		json string
+		want string
+	}{
+		{name: "thumbnail mapped", json: `{"title":"Vid","description":"d","thumbnail":"https://i.ytimg.com/vi/abc/maxresdefault.jpg"}`, want: "https://i.ytimg.com/vi/abc/maxresdefault.jpg"},
+		{name: "relative thumbnail resolved", json: `{"title":"Vid","thumbnail":"/thumbs/a.jpg"}`, want: "https://www.youtube.com/thumbs/a.jpg"},
+		{name: "invalid thumbnail rejected", json: `{"title":"Vid","thumbnail":"data:image/png;base64,abc"}`, want: ""},
+		{name: "missing thumbnail", json: `{"title":"Vid"}`, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			script := filepath.Join(t.TempDir(), "fake-ytdlp")
+			body := "#!/bin/sh\ncat <<'EOF'\n" + tc.json + "\nEOF\n"
+			if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			c := Capture{YtDlpBin: script}
+			f := c.MediaMeta(Share{Kind: KindLink, URL: "https://www.youtube.com/watch?v=abc"})
+			if f.CoverImage != tc.want {
+				t.Fatalf("CoverImage = %q, want %q", f.CoverImage, tc.want)
+			}
+			if f.Title != "Vid" {
+				t.Fatalf("Title = %q, want Vid", f.Title)
+			}
+		})
+	}
+}

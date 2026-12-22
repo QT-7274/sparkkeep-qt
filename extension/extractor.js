@@ -134,13 +134,20 @@
   }
 
   function isLikelyNonCoverImage(img, resolvedUrl) {
-    const urlLower = resolvedUrl.toLowerCase();
+    // Check the path only, so hosts such as pixel.example.com or icon.example.com
+    // do not disqualify an otherwise valid image.
+    let pathLower = '';
+    try {
+      pathLower = new URL(resolvedUrl).pathname.toLowerCase();
+    } catch {
+      pathLower = resolvedUrl.toLowerCase();
+    }
     if (
-      urlLower.includes('/profile_images/') ||
-      urlLower.includes('/emoji/') ||
-      urlLower.includes('twemoji') ||
-      urlLower.includes('favicon') ||
-      /(?:^|[\/._-])(avatar|logo|icon|emoji|badge|spinner|pixel|tracking|1x1)(?:$|[\/._-])/i.test(urlLower)
+      pathLower.includes('/profile_images/') ||
+      pathLower.includes('/emoji/') ||
+      pathLower.includes('twemoji') ||
+      pathLower.includes('favicon') ||
+      /(?:^|[\/._-])(avatar|logo|icon|emoji|badge|spinner|pixel|tracking|1x1)(?:$|[\/._-])/i.test(pathLower)
     ) {
       return true;
     }

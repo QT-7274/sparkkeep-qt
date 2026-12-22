@@ -177,3 +177,11 @@
 .cover-lightbox-close:hover {
   background: rgba(15, 23, 42, 0.96);
 }
+
+/* Short viewports: cap the CardModal cover so .drawer-body keeps scrolling room. */
+@media (max-height: 700px) {
+  .modal-cover-wrap,
+  .modal-cover-img {
+    max-height: 140px;
+  }
+}
