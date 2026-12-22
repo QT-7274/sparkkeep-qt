@@ -3273,3 +3273,86 @@ func TestReanalyzeCardSubjectCardFallback(t *testing.T) {
 		t.Errorf("Comments changed: %v", updated.Comments)
 	}
 }
+
+func TestRetryRebuildPreservesCoverImage(t *testing.T) {
+	analysis := `[{"title":"Retried","summary":"Rebuilt card","horizon":"short-term","tags":[],"links":[]}] `
+	cases := []struct {
+		name      string
+		capCover  string
+		cardCover string
+		wantCover string
+	}{
+		{name: "from capture", capCover: "https://cdn.example.com/cap.jpg", cardCover: "", wantCover: "https://cdn.example.com/cap.jpg"},
+		{name: "card cover wins over capture when capture empty", capCover: "", cardCover: "https://cdn.example.com/edited.jpg", wantCover: "https://cdn.example.com/edited.jpg"},
+		{name: "capture cover used when present", capCover: "https://cdn.example.com/cap.jpg", cardCover: "https://cdn.example.com/edited.jpg", wantCover: "https://cdn.example.com/cap.jpg"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newStubStore()
+			ctx := context.Background()
+			pageURL := "https://example.com/cover-retry"
+			cap, err := st.CreateCapture(ctx, port.Capture{
+				Kind:       "link",
+				SourceURL:  pageURL,
+				Title:      "Cover retry",
+				Text:       "Stored article text long enough to be usable for retry analysis of this card.",
+				CoverImage: tc.capCover,
+			})
+			if err != nil {
+				t.Fatalf("CreateCapture: %v", err)
+			}
+			failed, err := st.CreateCard(ctx, port.Card{
+				CaptureID:      &cap.ID,
+				Title:          "Analysis failed",
+				Summary:        "Analysis failed, see source.",
+				Status:         port.StatusInbox,
+				SourceURL:      pageURL,
+				SourceNote:     pageURL,
+				CoverImage:     tc.cardCover,
+				AnalysisFailed: true,
+			})
+			if err != nil {
+				t.Fatalf("CreateCard: %v", err)
+			}
+			llmSrv := llmStub(http.StatusOK, analysis)
+			defer llmSrv.Close()
+			s := baseSvc(t, st, &stubChannel{}, llmSrv)
+
+			cards, err := s.Retry(ctx, failed.ID)
+			if err != nil {
+				t.Fatalf("Retry: %v", err)
+			}
+			if len(cards) != 1 {
+				t.Fatalf("Retry created %d cards, want 1", len(cards))
+			}
+			if cards[0].ID == failed.ID {
+				t.Fatalf("expected non-in-place rebuild, got original card %d", failed.ID)
+			}
+			if cards[0].CoverImage != tc.wantCover {
+				t.Fatalf("CoverImage = %q, want %q", cards[0].CoverImage, tc.wantCover)
+			}
+		})
+	}
+}
+
+func TestForceCapturePreservesCoverImage(t *testing.T) {
+	st := newStubStore()
+	s := baseSvc(t, st, &stubChannel{}, nil)
+	cap, err := st.CreateCapture(context.Background(), port.Capture{
+		Kind:       capture.KindLink,
+		SourceURL:  "https://example.com/force-cover",
+		Title:      "Force cover",
+		Text:       "Body",
+		CoverImage: "https://cdn.example.com/force.jpg",
+	})
+	if err != nil {
+		t.Fatalf("CreateCapture: %v", err)
+	}
+	card, err := s.ForceCapture(context.Background(), cap.ID)
+	if err != nil {
+		t.Fatalf("ForceCapture: %v", err)
+	}
+	if card.CoverImage != "https://cdn.example.com/force.jpg" {
+		t.Fatalf("CoverImage = %q, want https://cdn.example.com/force.jpg", card.CoverImage)
+	}
+}

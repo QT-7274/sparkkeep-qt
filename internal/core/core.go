@@ -962,6 +962,7 @@ func fetchedFromCapture(c port.Capture, card port.Card) capture.Fetched {
 		Caption:     caption,
 		Transcript:  c.Transcript,
 		ImageDigest: c.ImageDigest,
+		CoverImage:  c.CoverImage,
 		Notes:       c.Notes,
 	}
 }
@@ -1181,6 +1182,16 @@ func (s *Service) Retry(ctx context.Context, cardID int64) ([]port.Card, error) 
 		}
 		newCard := cardFromIdea(idea, res, url, note)
 		newCard.CaptureID = capID
+		// Keep the cover: prefer the (re)fetched cover, then the stored capture
+		// cover, then the original card's cover (which may be user-edited).
+		cover := urlnorm.NormalizeCoverImageURL(fetched.CoverImage, url)
+		if cover == "" && hasCap {
+			cover = cap.CoverImage
+		}
+		if cover == "" {
+			cover = card.CoverImage
+		}
+		newCard.CoverImage = cover
 		created, err := s.Store.CreateCard(ctx, newCard)
 		if err != nil {
 			if len(createdCards) == 0 && card.SourceURL != "" {
@@ -1379,6 +1390,7 @@ func (s *Service) ForceCapture(ctx context.Context, captureID int64) (*port.Card
 		Horizon:          port.HorizonShortTerm,
 		SourceURL:        cap.SourceURL,
 		SourceNote:       cap.Caption,
+		CoverImage:       cap.CoverImage,
 		Type:             cardType,
 		Tags:             []string{},
 		References:       []port.Reference{},
