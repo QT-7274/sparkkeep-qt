@@ -324,6 +324,16 @@ async function proxyToOrigin(request, pathname, cfg) {
   }
 }
 
+// Agent bypass: only /api/v1/... and /mcp (or /mcp/...) with "Authorization: Bearer lgk_...".
+function isAgentBearerPath(path) {
+  return path.startsWith('/api/v1/') || path === '/mcp' || path.startsWith('/mcp/');
+}
+
+function hasAgentBearer(request) {
+  const auth = request.headers.get('authorization') || '';
+  return auth.startsWith('Bearer lgk_');
+}
+
 export async function handleGated(request, env) {
   const cfg = await loadConfig(env);
   if (!cfg) return notConfigured();
@@ -332,8 +342,12 @@ export async function handleGated(request, env) {
   if (path === LOGIN_PATH) return handleLogin(request, cfg);
   if (path === LOGOUT_PATH) return handleLogout();
   if (!(await isAuthorized(request, cfg))) {
-    if (wantsHtml(request)) return loginPage({ status: 401, next: path + (url.search || '') });
-    return denyApi(401);
+    // Agent API / MCP calls carrying an agent Bearer token skip the password gate;
+    // the SparKeeps backend validates the token itself. Everything else stays gated.
+    if (!(isAgentBearerPath(path) && hasAgentBearer(request))) {
+      if (wantsHtml(request)) return loginPage({ status: 401, next: path + (url.search || '') });
+      return denyApi(401);
+    }
   }
   return proxyToOrigin(request, path, cfg);
 }
